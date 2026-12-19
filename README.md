@@ -1,0 +1,117 @@
+# KarteiKarte: German flashcards for Mac, iPhone and Windows
+
+Flashcards built from your own Google Sheet, organised into chapters and word types (nouns, verbs,
+Nomen-Verb-Verbindungen …). Reviews are scheduled with **FSRS-6**, the spaced-repetition algorithm Anki uses.
+Verbs have full tense tables and a tense drill; words you look up in [WortBar](https://github.com/thompsonbobxc/WortBar)
+become a deck of their own.
+
+**Which download?** Releases called **KarteiKarte for Mac** are the Mac version (tag `mac-v…`);
+releases called **KarteiKarte for Windows** are the Windows version (tag `win-v…`). The iPhone app is built with Xcode.
+
+## Installing on a Mac (from GitHub)
+1. Open **[github.com/thompsonbobxc/KarteiKarte/releases](https://github.com/thompsonbobxc/KarteiKarte/releases)** and,
+   under the newest **KarteiKarte for Mac** release, download **KarteiKarte-Mac-x.y.z.zip**.
+2. Unzip it and drag **KarteiKarte** into **Applications**.
+3. The first time, macOS says it can't check the app (it isn't registered with Apple). Click **Done**, then
+   **System Settings → Privacy & Security → Open Anyway**.
+4. In **KarteiKarte → Settings**, paste your Google Sheet's link and click **Sign in with Google**.
+
+**Updates:** when a newer Mac release is on GitHub, an **Update to KarteiKarte for Mac x.y.z** link appears at the
+bottom of the sidebar (and Settings → About has *Check for updates*). Needs macOS 14 or newer.
+
+## Installing on Windows
+See the `Windows` folder's section below, or download **KarteiKarte for Windows** from the releases page.
+
+## Building it yourself (Mac and iPhone)
+1. `brew install xcodegen`, then in this folder run `xcodegen generate` to make `KarteiKarte.xcodeproj`.
+2. Optional: copy `Support/Personal.example.xcconfig` to `Support/Personal.xcconfig` and put in your spreadsheet IDs,
+   so your own builds start with your sheets filled in. That file is not uploaded to GitHub.
+3. Open `KarteiKarte.xcodeproj`. For each target (KarteiKarte-iOS, KarteiKarte-macOS): Signing & Capabilities → Team →
+   your Apple ID ("Personal Team"). Xcode → Settings → Accounts adds the Apple ID if it isn't there.
+4. **Mac:** pick the macOS scheme, then ⌘R. **iPhone:** plug it in, pick it as the run destination, ⌘R. On the phone,
+   allow the developer profile under Settings → General → VPN & Device Management, and turn on Developer Mode if asked.
+   With a free Apple ID the iPhone app has to be re-run from Xcode every 7 days.
+
+**Releasing the Mac version:** `Tools/release-mac.sh 1.0.1 --publish` sets the version, builds a zip without personal
+defaults, and creates the GitHub release *KarteiKarte for Mac 1.0.1* (tag `mac-v1.0.1`).
+
+## Google sign-in (one-time, about 10 minutes)
+The app reads your private sheet through the Google Sheets API, and writes to it only when you save a card you edited.
+1. Go to https://console.cloud.google.com, sign in, and create a project.
+2. **APIs & Services → Library** → search "Google Sheets API" → **Enable**.
+3. **Google Auth Platform → Branding** (or "OAuth consent screen"): app name "KarteiKarte", your email as support
+   and developer contact. Audience: **External**.
+4. **Audience → Test users → Add users**: add your own Gmail address (and anyone else who will sign in).
+   Leave the app in "Testing". Sign-in shows "Google hasn't verified this app": choose *Continue*.
+   In Testing, Google ends the sign-in after 7 days; the app then shows a "Sign in with Google again" button.
+5. **Clients → Create client** → Application type **iOS** → Bundle ID `com.germanflashcards.<your Mac user name>.ios`
+   → Create. Copy the **Client ID** into `Support/Google.xcconfig` after `GOOGLE_CLIENT_ID =`. The same ID works for the Mac app.
+
+When signing in, allow KarteiKarte to **see, edit, create and delete your Google Sheets spreadsheets**: editing is
+what lets a card's ⋯ → *Edit* save back to the sheet. If you signed in before editing existed, Settings shows
+*Sign in again to allow editing*.
+
+## Adding words
+- Add rows to a chapter tab and press **Sync** in the app (or pull to refresh on iPhone; the app also syncs on launch).
+- New chapter: duplicate the **New Chapter Template** tab and rename it, e.g. `B1 Chapter 31`. It shows up as a new deck.
+- Tabs whose names start with `_` are ignored. The level (A1/A2/B1…) comes from the start of the tab name.
+- Progress is tied to the German text: you can edit the English, plural, notes and so on freely
+  (and when you change the German in the app's editor, the progress moves with it).
+
+### Words looked up in WortBar
+Settings → *Words looked up in WortBar* holds the link of the spreadsheet WortBar saves to. Its
+**words i had to look up** tab is read directly at every sync and becomes a deck: nouns get their article and plural,
+verbs their forms, multi-word lookups become phrases. Nothing needs copying, and WortBar needs no changes.
+
+### Opening and editing a card
+Click (or tap) any word in a deck's list to see both sides of its card and when each direction is next due.
+**⋯ → Edit…** changes the German, Bedeutung, English, type, forms, example or notes and saves only the changed cells
+to the word's row in Google Sheets (WortBar's tab included). ⋯ also opens the sheet or resets the word's progress.
+
+### Nomen-Verb-Verbindungen
+The *Nomen-Verb-Verbindungen* tab has an extra **Bedeutung** column: German | Bedeutung | English | Type | Example | Notes,
+with Type = `Nomen-Verb`. The card front is the expression (e.g. *in Kauf nehmen*); the back shows the German
+Bedeutung, the English and the example. Any tab can use a Bedeutung column the same way.
+
+## Studying
+- Decks: all words, each level, each chapter, and Nouns / Verbs / Adjectives / Adverbs / Phrases.
+- Click the arrow next to a chapter to study just its nouns, verbs, adjectives … (e.g. *A1 Chapter 5 · Verbs*).
+- Every word has two cards: German → English and English → German (you can turn either off in Settings).
+- **Cards per study session** (Settings, default 20): a session stops after that many different cards and offers
+  *Keep going*. **New words per day** limits how many unseen words are introduced each day.
+- **iPhone:** tap the card to see the answer, then swipe **right = knew it**, **left = didn't**.
+- **Mac:** Space shows the answer; → / ← = knew it / didn't, or 1–4 = Again / Hard / Good / Easy.
+  (Settings → *Show Again / Hard / Good / Easy buttons* switches between the two styles on either device.)
+- Reading aloud is off by default; turn it on with the speaker button in a session or in Settings.
+- **Tenses:** every verb card (and every verb in a word list) has a *Tenses* button with the full table:
+  Präsens, Präteritum, Perfekt, Plusquamperfekt, Futur I/II, Konjunktiv I/II, würde + Infinitiv, Imperativ.
+  Forms come from your sheet's Forms column (`spricht · sprach · hat gesprochen`); after a sync the app
+  also checks each verb on Wiktionary once and keeps the result.
+- **Tense drill:** on any deck with verbs, *Verb tense drill* → pick a tense. Each card shows a verb and a
+  person (e.g. *Perfekt · wir*); you say the form, tap, and check it against the table. Drill cards have
+  their own spaced-repetition schedule per tense.
+- Nouns are coloured by gender: der blue, die red, das green.
+- **Listen** plays a deck aloud inside the app.
+- To share progress between devices: Settings → *Choose a folder…* → pick the same iCloud Drive folder on each.
+
+## Audio review tracks
+```
+python3 Tools/make_audio.py            # uses the words the Mac app last synced, rebuilds ../Audio
+python3 Tools/make_audio.py --changed  # only chapters whose words changed
+python3 Tools/make_audio.py --only "B1 Chapter 31"
+```
+Options: `--answer-pause 5` (longer time to answer), `--no-answer` (EN→DE without the German answer),
+`--rate 0.4` (slower), `--german-voice`, `--english-voice`, `--xlsx file.xlsx` (use a downloaded copy instead).
+Press Sync in the Mac app first when you've added words. Needs ffmpeg (`brew install ffmpeg`).
+
+Two tracks per chapter:
+- `… 1 German to English.m4a`: German word, pause, German again, then the English
+- `… 2 English to German.m4a`: English word, a 3.5 s pause to say the German, then the German answer
+
+**Getting them onto the iPhone:** select the files in Finder → Share → AirDrop → your iPhone → save to Files.
+Or drag them into the Mac Music app and sync the playlist to the phone (Finder → iPhone → Music).
+Spotify can also play them: Spotify desktop → Settings → *Show local files*, add the Audio folder,
+put the tracks in a playlist and download it on the phone (needs Premium and the same Wi-Fi).
+
+## Checking the core code
+`swift run CoreTest path/to/export.xlsx` runs the FSRS and import checks.

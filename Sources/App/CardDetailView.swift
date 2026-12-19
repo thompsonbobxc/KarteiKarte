@@ -1,0 +1,213 @@
+import SwiftUI
+#if canImport(Core)
+import Core // separate module only in the SwiftPM build; part of the app target in Xcode
+#endif
+
+/// One word's card, both sides, opened from a deck's word list. ⋯ → Edit saves changes to the Google Sheet.
+struct CardDetailView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    let itemID: String
+    @State private var editing = false
+    @State private var showTenses = false
+    @State private var confirmReset = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let item = store.item(resolvedID) { content(item) }
+                else { ContentUnavailableView("Word not found", systemImage: "questionmark.square.dashed") }
+            }
+            .navigationTitle("Card")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                if let item = store.item(resolvedID) {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button { editing = true } label: { Label("Edit…", systemImage: "pencil") }
+                            if let url = item.source?.url {
+                                Link(destination: url) { Label("Open in Google Sheets", systemImage: "tablecells") }
+                            }
+                            Divider()
+                            Button(role: .destructive) { confirmReset = true } label: {
+                                Label("Reset progress for this word", systemImage: "arrow.counterclockwise")
+                            }
+                        } label: { Label("More", systemImage: "ellipsis.circle") }
+                    }
+                }
+            }
+            .sheet(isPresented: $editing) {
+                if let item = store.item(resolvedID) { EditCardView(item: item) { newID in currentID = newID } }
+            }
+            .sheet(isPresented: $showTenses) {
+                if let item = store.item(resolvedID) { ConjugationView(item: item) }
+            }
+            .confirmationDialog("Reset review progress for this word?", isPresented: $confirmReset) {
+                Button("Reset", role: .destructive) { if let item = store.item(resolvedID) { store.reset(item: item) } }
+            } message: { Text("Both of its cards go back to new.") }
+        }
+        #if os(macOS)
+        .frame(minWidth: 520, minHeight: 560)
+        #else
+        .presentationDetents([.large])
+        #endif
+    }
+
+    /// After an edit that changes the German text, the word gets a new id.
+    @State private var currentID: String?
+    private var resolvedID: String { currentID ?? itemID }
+
+    @ViewBuilder
+    private func content(_ item: VocabItem) -> some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                side("Front", tint: .blue) {
+                    Text(item.type == .nounVerb ? "NOMEN-VERB-VERBINDUNG" : item.type.rawValue.uppercased())
+                        .font(.caption2.bold()).tracking(1.5).foregroundStyle(.tertiary)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(item.german).font(.title.weight(.semibold)).foregroundStyle(Color.gender(item.gender))
+                            .multilineTextAlignment(.center)
+                        Button { Speaker.shared.speak(item.german, german: true) } label: { Image(systemName: "speaker.wave.2") }
+                            .buttonStyle(.borderless)
+                    }
+                    if item.type == .verb {
+                        Button { showTenses = true } label: { Label("Tenses", systemImage: "tablecells") }.buttonStyle(.bordered)
+                    }
+                }
+                side("Back", tint: .green) {
+                    if let m = item.meaning, !m.isEmpty {
+                        Text("= \(m)").font(.title3.weight(.medium)).multilineTextAlignment(.center)
+                    }
+                    Text(item.english).font(.title2).multilineTextAlignment(.center)
+                    if !item.forms.isEmpty { Text(item.forms).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                    if !item.example.isEmpty {
+                        Text(item.example).italic().multilineTextAlignment(.center)
+                            .onTapGesture { Speaker.shared.speak(item.example, german: true) }
+                    }
+                    if !item.notes.isEmpty { Text(item.notes).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Direction.allCases, id: \.self) { d in
+                        let st = store.state(CardID(item: item.id, direction: d))
+                        HStack {
+                            Text(d.short).font(.caption.bold()).frame(width: 70, alignment: .leading)
+                            Text(st.isNew ? "New" : st.due <= .now ? "Due now" : "Next review in \(FSRS.format(st.due.timeIntervalSinceNow))")
+                            Spacer()
+                            if !st.isNew { Text("\(st.reps) review\(st.reps == 1 ? "" : "s")").foregroundStyle(.secondary) }
+                        }
+                        .font(.callout)
+                    }
+                    Text(item.chapters.joined(separator: " · ")).font(.caption).foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 4)
+            }
+            .padding()
+        }
+    }
+
+    private func side<C: View>(_ title: String, tint: Color, @ViewBuilder _ c: () -> C) -> some View {
+        VStack(spacing: 10) {
+            Text(title.uppercased()).font(.caption.bold()).foregroundStyle(tint)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 10) { c() }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18).padding(.horizontal, 12)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.background)
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2))
+        }
+    }
+}
+
+/// Edit form; Save writes the changed cells to the word's row in Google Sheets.
+struct EditCardView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var auth: GoogleAuth
+    @Environment(\.dismiss) private var dismiss
+    let item: VocabItem
+    var onSaved: (String) -> Void = { _ in }
+
+    @State private var german = ""
+    @State private var meaning = ""
+    @State private var english = ""
+    @State private var type: WordType = .other
+    @State private var forms = ""
+    @State private var example = ""
+    @State private var notes = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Front") {
+                    TextField("German", text: $german, axis: .vertical)
+                    Picker("Type", selection: $type) {
+                        ForEach(WordType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                }
+                Section("Back") {
+                    TextField("Bedeutung (German meaning, optional)", text: $meaning, axis: .vertical)
+                    TextField("English", text: $english, axis: .vertical)
+                    TextField(type == .verb ? "Forms: er-form · Präteritum · Perfekt" : "Plural / forms", text: $forms, axis: .vertical)
+                    TextField("Example sentence", text: $example, axis: .vertical)
+                    TextField("Notes", text: $notes, axis: .vertical)
+                }
+                Section {
+                    if let tab = item.source?.tab {
+                        Text("Saved to the \u{201C}\(tab)\u{201D} tab of your Google Sheet.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    if auth.isSignedIn && !auth.canEdit {
+                        Text("Your Google sign-in only allows reading. Sign in again in Settings and allow editing.")
+                            .font(.callout).foregroundStyle(.orange)
+                    }
+                    if let error { Text(error).font(.callout).foregroundStyle(.red) }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Edit card")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if saving { ProgressView().controlSize(.small) }
+                    else { Button("Save", action: save).disabled(german.trimmed.isEmpty || english.trimmed.isEmpty) }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 520)
+        #endif
+        .onAppear {
+            german = item.german; meaning = item.meaning ?? ""; english = item.english; type = item.type
+            forms = item.forms; example = item.example; notes = item.notes
+        }
+    }
+
+    private func save() {
+        var new = item
+        new.german = german.trimmed; new.english = english.trimmed; new.type = type
+        new.meaning = meaning.trimmed.isEmpty ? nil : meaning.trimmed
+        new.forms = forms.trimmed; new.example = example.trimmed; new.notes = notes.trimmed
+        saving = true
+        error = nil
+        Task {
+            do {
+                try await store.update(item, to: new)
+                onSaved(VocabItem.key(new.german))
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            saving = false
+        }
+    }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}

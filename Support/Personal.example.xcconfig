@@ -1,0 +1,5 @@
+// Personal defaults for your own builds. Copy this file to Personal.xcconfig (which git ignores)
+// and fill in the spreadsheet IDs: the long part of the sheet's address, …/spreadsheets/d/THIS-PART/edit.
+// They are only defaults: the links can be changed in the app's Settings at any time.
+DEFAULT_SHEET_ID =
+LOOKUP_SHEET_ID =

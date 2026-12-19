@@ -1,0 +1,6 @@
+// Your Google OAuth client ID (Google Cloud Console → Clients → type "iOS"). Paste it after the = sign,
+// no quotes, then build again in Xcode. Example:
+// GOOGLE_CLIENT_ID = 123456789012-abcdefg1234567.apps.googleusercontent.com
+GOOGLE_CLIENT_ID = 1084870062653-83aulr7g8p8mmkquaobqih0ta0pocedi.apps.googleusercontent.com
+
+#include? "Personal.xcconfig"
