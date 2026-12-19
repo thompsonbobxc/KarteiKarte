@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>KarteiKarte for Windows</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="side-head">
+        <h1>KarteiKarte</h1>
+        <button class="icon" id="syncBtn" title="Reload words from your Google Sheet (Ctrl+R)">⟳</button>
+        <button class="icon" id="settingsBtn" title="Settings (Ctrl+,)">⚙</button>
+      </div>
+      <div id="decks"></div>
+      <div class="side-foot" id="sideFoot"></div>
+    </aside>
+    <main id="main"></main>
+  </div>
+  <div id="overlays"></div>
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

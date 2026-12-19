@@ -19,8 +19,61 @@ releases called **KarteiKarte for Windows** are the Windows version (tag `win-v�
 **Updates:** when a newer Mac release is on GitHub, an **Update to KarteiKarte for Mac x.y.z** link appears at the
 bottom of the sidebar (and Settings → About has *Check for updates*). Needs macOS 14 or newer.
 
-## Installing on Windows
-See the `Windows` folder's section below, or download **KarteiKarte for Windows** from the releases page.
+## KarteiKarte for Windows
+The same app for Windows 10 and 11: decks from your Google Sheet (chapters with their word-type decks, levels, word
+types and WortBar's looked-up words), FSRS reviews, verb tense tables and the tense drill, card details with ⋯ → Edit
+that saves back to the sheet, Listen mode, and the same settings. Review progress can be shared with the Mac and
+iPhone through an iCloud Drive folder.
+
+### Installing
+1. Open **[github.com/thompsonbobxc/KarteiKarte/releases](https://github.com/thompsonbobxc/KarteiKarte/releases)** and
+   find the newest release called **KarteiKarte for Windows**. (Releases called *KarteiKarte for Mac* are the Mac version.)
+2. Under *Assets*, download **KarteiKarte-Windows-Setup-x.y.z.exe** (about 130 MB) and run it.
+3. Windows will probably say **"Windows protected your PC"**, because KarteiKarte isn't registered with Microsoft.
+   Click **More info → Run anyway**. This happens only on the first install.
+4. KarteiKarte installs for your user account (no administrator password needed), opens, and is in the Start menu and
+   on the desktop. The window title shows **KarteiKarte for Windows x.y.z**.
+5. Click **⚙ → Sign in with Google**. Your web browser opens Google's sign-in page; allow KarteiKarte to see and edit
+   your Google Sheets, then go back to the app. Paste your sheet's link under *Vocabulary source* and click **Sync now**.
+
+To remove it: **Settings → Apps → Installed apps → KarteiKarte → Uninstall**. Your progress stays in
+`%APPDATA%\KarteiKarte` unless you delete that folder.
+
+**Studying:** **Space** shows the answer, **→** = knew it, **←** = didn't know. With *Show Again / Hard / Good / Easy
+buttons* on (Settings), **1–4** rate the card. **T** opens a verb's tenses, **Esc** closes a window, **Ctrl+R** syncs.
+Read-aloud is off until you turn it on in the study window or Settings.
+
+**German voice:** KarteiKarte uses the voices installed in Windows. If Settings shows *German voice: None installed*,
+add one under **Windows Settings → Time & language → Speech → Manage voices → Add voices → Deutsch (Deutschland)**,
+then restart KarteiKarte.
+
+**Progress on Mac, iPhone and Windows:** install [iCloud for Windows](https://apps.microsoft.com/detail/9pktq5699m62)
+and turn on iCloud Drive. In KarteiKarte's Settings, under *Sync progress with your Mac and iPhone*, choose the same
+folder you picked on the Mac (for example *iCloud Drive › KarteiKarte*). Progress is merged card by card; the most
+recent review of each card wins.
+
+**Updates:** when a new Windows version is published, an **Update to KarteiKarte for Windows x.y.z** button appears at
+the bottom of the deck list (and under Settings → About). One click downloads it, checks it against the checksum GitHub
+publishes, installs it and restarts KarteiKarte.
+
+### Building and releasing (on the Mac)
+The Windows version is in the `Windows` folder: an [Electron](https://www.electronjs.org) app (HTML and JavaScript)
+whose logic (`Windows/src/core.js`) is a line-by-line port of `Sources/Core`. It is built on this Mac; no Windows PC is
+needed. `Windows/PARITY.md` lists each Mac feature, the Windows file that has it, and the Mac commit it matches.
+
+- One-time setup: `brew install node makensis` (the GitHub CLI is already set up).
+- **Google sign-in for Windows** needs its own OAuth client, because the Mac's is an iOS client: in the same Google
+  Cloud project, **Clients → Create client → Application type: Desktop app** → name it *KarteiKarte Windows* → Create.
+  Copy `Windows/Personal.example.json` to `Windows/Personal.json` and paste the **Client ID** and **Client secret**
+  there. That file is not uploaded to GitHub; `build.sh` copies it into the app when building.
+- Try it on the Mac (opens the Windows app as a window, with a Dock icon): `Windows/build.sh --run`
+- Run the tests: `node Windows/test/core.test.js` and, on the Mac, `node Windows/test/parity.test.js`, which builds
+  `Sources/Core` with Swift and checks that the Windows port gives the same verb tables (every verb in your library),
+  sheet import, FSRS scheduling and progress.json as the Mac.
+- Build and publish a new Windows version (use a higher number each time):
+  `Windows/build.sh --test --release 1.0.1 --publish`. This commits the `Windows` folder, pushes, and creates the
+  release *KarteiKarte for Windows 1.0.1* (tag `win-v1.0.1`) with **KarteiKarte-Windows-Setup-1.0.1.exe**. It is not
+  marked as GitHub's "latest release", so the Mac's update check is unaffected.
 
 ## Building it yourself (Mac and iPhone)
 1. `brew install xcodegen`, then in this folder run `xcodegen generate` to make `KarteiKarte.xcodeproj`.

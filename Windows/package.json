@@ -1,0 +1,51 @@
+{
+  "name": "karteikarte-windows",
+  "productName": "KarteiKarte",
+  "version": "1.0.0",
+  "description": "KarteiKarte for Windows: German flashcards from your Google Sheet, scheduled with FSRS.",
+  "main": "main.js",
+  "author": "thompsonbobxc",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/core.test.js && node test/parity.test.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.thompsonbobxc.karteikarte",
+    "productName": "KarteiKarte",
+    "copyright": "KarteiKarte",
+    "directories": { "buildResources": "resources" },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "src/**",
+      "gen/config.json",
+      "resources/icon.png"
+    ],
+    "extraMetadata": { "main": "main.js" },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "KarteiKarte",
+      "artifactName": "KarteiKarte-Windows-Setup-${version}.${ext}",
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": null,
+    "compression": "maximum"
+  }
+}

@@ -1,0 +1,786 @@
+// KarteiKarte for Windows: the window's screens (ports of Sources/App: ContentView, StudyView, CardDetailView,
+// ConjugationView, SettingsView, ListenView). The logic lives in core.js (KK).
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const info = api.info();
+document.title = info.title;
+
+// ───────────── Store ─────────────
+
+const store = new KK.Store({
+  load: (n) => api.load(n),
+  save: (n, o) => api.save(n, o),
+  hasShared: () => api.sharedHas(),
+  loadShared: () => (api.sharedHas() ? api.sharedLoad() : null),
+  saveShared: (o) => api.sharedSave(o),
+  http: (m, u, o) => api.http(m, u, o),
+  downloadXLSX: (u) => api.downloadXLSX(u),
+  token: async () => {
+    const r = await api.token();
+    if (!r.ok) throw new Error(r.error);
+    return r.value;
+  },
+  settings: { get: (k) => api.storeGet(k), set: (k, v) => api.storeSet(k, v) },
+  defaults: info.defaults,
+});
+let auth = api.authStatus();
+let updateInfo = api.updateState();
+api.on('auth:state', (a) => { auth = a; render(); });
+api.on('update:state', (u) => { updateInfo = u; render(); });
+
+const ui = { selection: 'all', expanded: new Set(), search: '', overlays: [], menu: null };
+
+// ───────────── Speech (Windows' installed voices) ─────────────
+
+const Speaker = {
+  voices: [], timer: null, onFinish: null, token: 0, speaking: false,
+  load() { this.voices = speechSynthesis.getVoices(); },
+  best(prefixes) {
+    for (const p of prefixes) {
+      const vs = this.voices.filter((v) => v.lang.replace('_', '-').toLowerCase().startsWith(p));
+      if (vs.length) return vs.sort((a, b) => score(b) - score(a))[0];
+    }
+    return null;
+    function score(v) { return (/natural|neural|online/i.test(v.name) ? 4 : 0) + (v.localService ? 1 : 0) + (/katja|conrad|hedda|stefan|amala|killian/i.test(v.name) ? 1 : 0); }
+  },
+  get german() { return this.best(['de-de', 'de']); },
+  get english() { return this.best(['en-gb', 'en-us', 'en']); },
+  speak(text, german = true) { this.play([{ text, german, pauseAfter: 0 }]); },
+  /** Speaks the segments one after another with pauses, then calls `then`. */
+  play(segments, then) {
+    this.stop();
+    const my = ++this.token;
+    this.onFinish = then || null;
+    this.speaking = segments.length > 0;
+    const step = (i) => {
+      if (my !== this.token) return;
+      if (i >= segments.length) { this.speaking = false; const f = this.onFinish; this.onFinish = null; if (f) f(); return; }
+      const s = segments[i];
+      const u = new SpeechSynthesisUtterance(KK.speakable(s.text));
+      const v = s.german ? this.german : this.english;
+      if (v) u.voice = v;
+      u.lang = s.german ? 'de-DE' : 'en-GB';
+      u.rate = 0.9;
+      const next = () => { if (my === this.token) this.timer = setTimeout(() => step(i + 1), s.pauseAfter * 1000); };
+      u.onend = next; u.onerror = next;
+      speechSynthesis.speak(u);
+    };
+    step(0);
+  },
+  stop() { this.token++; this.onFinish = null; this.speaking = false; clearTimeout(this.timer); speechSynthesis.cancel(); },
+};
+Speaker.load();
+speechSynthesis.onvoiceschanged = () => { Speaker.load(); if (topOverlay() && topOverlay().type === 'settings') render(); };
+
+// ───────────── Helpers ─────────────
+
+const genderClass = (item) => { const g = KK.gender(item); return g ? 'g-' + g : ''; };
+const kindLabel = (item) => (item.type === KK.TYPE.nounVerb ? 'NOMEN-VERB-VERBINDUNG' : item.type.toUpperCase());
+const speakBtn = (text, cls = '') => `<button class="icon speak ${cls}" data-speak="${esc(text)}" title="Read aloud">🔊</button>`;
+const deckIcon = (d) => (d.kind === 'all' ? '◫' : d.kind === 'level' ? '🎓' : d.kind === 'chapter' ? '📘' : KK.typeInfo(d.type).icon);
+const findDeck = (id) => store.allDecks().find((d) => KK.deckID(d) === id) || null;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function relative(ms) {
+  const s = (ms - Date.now()) / 1000, rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+  const a = Math.abs(s);
+  if (a < 60) return rtf.format(Math.round(s), 'second');
+  if (a < 3600) return rtf.format(Math.round(s / 60), 'minute');
+  if (a < 86400) return rtf.format(Math.round(s / 3600), 'hour');
+  return rtf.format(Math.round(s / 86400), 'day');
+}
+const topOverlay = () => ui.overlays[ui.overlays.length - 1] || null;
+function openOverlay(o) { ui.menu = null; ui.overlays.push(o); render(); }
+function closeOverlay() {
+  const o = ui.overlays.pop();
+  if (o && (o.type === 'study' || o.type === 'listen')) Speaker.stop();
+  if (o && o.type === 'listen') o.playing = false;
+  render();
+}
+function confirmDialog(title, message, action, label) { openOverlay({ type: 'confirm', title, message, action, label }); }
+
+async function doSignIn(thenSync = true) {
+  const r = await api.signIn();
+  auth = api.authStatus();
+  if (!r.ok) { if (r.code !== 'cancelled') ui.authError = r.error; render(); return false; }
+  ui.authError = null; render();
+  if (thenSync) await store.sync();
+  return true;
+}
+
+// ───────────── Render ─────────────
+
+store.on(() => render());
+let rendering = false;
+function render() {
+  if (rendering) return;
+  rendering = true;
+  try {
+    const active = document.activeElement;
+    const focusId = active && active.id, sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+    const scroll = Array.from(document.querySelectorAll('[data-keep-scroll]')).map((el) => [el.dataset.keepScroll, el.scrollTop]);
+    renderSidebar();
+    renderMain();
+    renderOverlays();
+    for (const [k, top] of scroll) { const el = document.querySelector(`[data-keep-scroll="${k}"]`); if (el) el.scrollTop = top; }
+    if (focusId && $(focusId) && document.activeElement !== $(focusId)) {
+      const el = $(focusId); el.focus();
+      if (sel && 'setSelectionRange' in el) try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* not a text field */ }
+    }
+  } finally { rendering = false; }
+}
+
+function renderSidebar() {
+  const d = store.decks();
+  const row = (deck, opts = {}) => {
+    const id = KK.deckID(deck), s = store.stats(deck);
+    const chev = opts.chapter ? `<button class="chev ${ui.expanded.has(id) ? 'open' : ''}" data-expand="${esc(id)}" title="${ui.expanded.has(id) ? 'Hide word types' : 'Show nouns, verbs … in this chapter'}">▶</button>`
+      : opts.indent ? '<span class="indent"></span>' : '';
+    return `<div class="deck-row ${ui.selection === id ? 'selected' : ''}" data-deck="${esc(id)}">${chev}
+      <span class="ico">${deckIcon(deck)}</span><span class="name" title="${esc(deck.title)}">${esc(deck.title)}</span>
+      ${s.due > 0 ? `<span class="badge">${s.due}</span>` : ''}<span class="count">${store.items(deck).length}</span></div>`;
+  };
+  let h = '';
+  if (store.lastError) {
+    const again = auth.configured && (!auth.signedIn || /sign/i.test(store.lastError));
+    h += `<div class="side-error">⚠ ${esc(store.lastError)}${again ? '<br><button class="btn" id="signAgain">Sign in with Google again</button>' : ''}</div>`;
+  }
+  h += '<div class="side-section">Study</div>' + d.overview.concat(d.levels).map((x) => row(x)).join('');
+  if (d.chapters.length) {
+    h += '<div class="side-section">Chapters</div>' + d.chapters.map((c) => row(c, { chapter: true })
+      + (ui.expanded.has(KK.deckID(c)) ? store.subdecks(c.chapter).map((x) => row(x, { indent: true })).join('') : '')).join('');
+  }
+  if (d.types.length) h += '<div class="side-section">Word types</div>' + d.types.map((x) => row(x)).join('');
+  $('decks').innerHTML = h;
+  $('decks').dataset.keepScroll = 'decks';
+  $('syncBtn').innerHTML = store.syncing ? '<span class="spinner"></span>' : '⟳';
+  $('syncBtn').disabled = store.syncing;
+  let foot = '';
+  if (['available', 'downloading'].includes(updateInfo.state)) {
+    foot += `<button class="btn primary update-btn" id="updateBtn" ${updateInfo.state === 'downloading' ? 'disabled' : ''}>${updateInfo.state === 'downloading' ? 'Updating…' : '⬇ Update to KarteiKarte for Windows ' + esc(updateInfo.version)}</button>`;
+  }
+  if (store.lastSyncMessage) foot += `<div class="msg">${esc(store.lastSyncMessage)}</div>`;
+  $('sideFoot').innerHTML = foot;
+}
+
+function renderMain() {
+  const deck = findDeck(ui.selection);
+  const main = $('main');
+  main.dataset.keepScroll = 'main';
+  if (!deck || (!store.library.items.length && deck.kind === 'all')) {
+    if (!store.library.items.length) {
+      const signIn = auth.configured && !auth.signedIn;
+      main.innerHTML = `<div class="empty"><div class="big-ico">📥</div><h2>No words yet</h2>
+        <p>${esc(ui.authError || store.lastError || 'Sync to load the words from your Google Sheet.')}</p>
+        ${signIn ? `<button class="btn primary big" id="emptySignIn" ${auth.signingIn ? 'disabled' : ''}>${auth.signingIn ? 'Waiting for Google in your browser…' : 'Sign in with Google'}</button>`
+          : `<button class="btn primary big" id="emptySync">Sync now</button>`}
+        ${!auth.configured ? '<p class="small faint">Google sign-in isn\'t set up in this build, so only sheets shared as "Anyone with the link" can be loaded.</p>' : ''}</div>`;
+    } else {
+      main.innerHTML = '<div class="empty"><div class="big-ico">🗂</div><h2>Pick a deck</h2></div>';
+    }
+    return;
+  }
+  const s = store.stats(deck);
+  const newToday = Math.min(s.new, store.newRemainingToday);
+  const q = ui.search.toLowerCase();
+  const items = store.items(deck).filter((i) => !q || i.german.toLowerCase().includes(q) || i.english.toLowerCase().includes(q));
+  const verbs = store.verbCount(deck);
+  const now = Date.now();
+  const words = items.map((it) => {
+    const st = store.state(KK.cardID(it.id, 'de2en'));
+    const when = st.phase === 'new' ? '' : st.due <= now ? 'due' : KK.FSRS.format((st.due - now) / 1000);
+    return `<div class="word" data-item="${esc(it.id)}"><div class="txt"><div class="de ${genderClass(it)}">${esc(it.german)}</div>
+      <div class="en">${esc(it.meaning ? `= ${it.meaning} · ${it.english}` : it.english)}</div></div>
+      ${when ? `<span class="when">${when}</span>` : ''}
+      ${it.type === KK.TYPE.verb ? `<button class="icon" data-tenses="${esc(it.id)}" title="Tense table">▦</button>` : ''}
+      ${speakBtn(it.german)}</div>`;
+  }).join('');
+  const searchFocused = document.activeElement && document.activeElement.id === 'search';
+  main.innerHTML = `<div class="deck">
+    <div class="deck-head"><h2>${esc(KK.deckFullTitle(deck))}</h2><button class="icon" id="deckMore" title="More">⋯</button></div>
+    <div class="stats">
+      <div class="stat"><div class="n" style="color:var(--blue)">${s.due}</div><div class="l">Due</div><div class="s">today</div></div>
+      <div class="stat"><div class="n" style="color:var(--green)">${newToday}</div><div class="l">New</div><div class="s">today</div></div>
+      <div class="stat"><div class="n muted">${s.learned}</div><div class="l">Learned</div><div class="s">of ${s.total} cards</div></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary big" id="studyBtn" ${s.total === 0 ? 'disabled' : ''}>▶ ${s.due + newToday > 0 ? 'Study now' : 'Study ahead'}</button>
+      <button class="btn big" id="listenBtn">🎧 Listen</button>
+    </div>
+    ${verbs > 0 ? `<div class="drill"><button class="btn big" id="drillBtn">▦ Verb tense drill (${plural(verbs, 'verb')}) ▾</button></div>` : ''}
+    <input class="search" id="search" placeholder="Search this deck" value="${esc(ui.search)}">
+    <div class="list-title">${plural(items.length, 'word')}</div>
+    <div class="word-list">${words}</div></div>${renderMenu()}`;
+  if (searchFocused) $('search').focus();
+}
+
+function renderMenu(where = 'main') {
+  if (!ui.menu || ui.menu.where !== where) return '';
+  const m = ui.menu;
+  return `<div class="menu" id="menu" style="top:${m.y}px;${m.right != null ? `right:${m.right}px` : `left:${m.x}px`};${m.width ? `width:${m.width}px` : ''}">${m.html}</div>`;
+}
+function showMenu(anchor, html, { alignRight = false, matchWidth = false } = {}) {
+  const r = anchor.getBoundingClientRect();
+  const sheet = anchor.closest('.sheet');
+  const host = sheet ? sheet.querySelector('.sheet-body') : $('main');
+  const hr = host.getBoundingClientRect();
+  ui.menu = { where: sheet ? 'overlay' : 'main', html, y: r.bottom - hr.top + host.scrollTop + 4, x: r.left - hr.left, right: alignRight ? hr.right - r.right : null, width: matchWidth ? r.width : null };
+  render();
+}
+
+// ───────────── Overlays ─────────────
+
+function renderOverlays() {
+  const host = $('overlays');
+  // Keep the same elements for unchanged layers so scroll positions survive.
+  host.innerHTML = ui.overlays.map((o, i) => `<div class="overlay" data-layer="${i}" style="${i < ui.overlays.length - 1 ? 'background:transparent' : ''}">${renderOverlay(o, i === ui.overlays.length - 1)}</div>`).join('');
+}
+
+function head(title, left, right) {
+  return `<div class="sheet-head"><div class="side">${left || ''}</div><div class="title">${esc(title)}</div><div class="side right">${right || ''}</div></div>`;
+}
+
+function renderOverlay(o, top) {
+  switch (o.type) {
+    case 'study': return renderStudy(o);
+    case 'detail': return renderDetail(o, top);
+    case 'edit': return renderEdit(o);
+    case 'tenses': return renderTenses(o);
+    case 'settings': return renderSettings(o);
+    case 'listen': return renderListen(o);
+    case 'confirm': return `<div class="sheet narrow"><div class="confirm"><h3>${esc(o.title)}</h3><div class="muted">${esc(o.message)}</div>
+      <div class="btns"><button class="btn" data-close>Cancel</button><button class="btn primary" id="confirmGo">${esc(o.label)}</button></div></div></div>`;
+    default: return '';
+  }
+}
+
+// ───────────── Study (StudyView) ─────────────
+
+function startStudy(deck, tense = null) {
+  const s = { type: 'study', deck, tense, queue: [], current: null, revealed: false, reviewed: 0, waitingUntil: null,
+    extraNew: 0, seen: new Set(), limit: 0, person: 0, fly: null };
+  openOverlay(s);
+  refill(s);
+}
+const sameCard = (a, b) => a && b && KK.cardKey(a) === KK.cardKey(b);
+const tenseRows = (item, tense) => { const t = (store.conjugation(item) || []).find((x) => x.name === tense); return t ? t.rows : null; };
+
+/** Keeps cards already seen (learning steps) and adds new ones only up to the session size. */
+function limited(s, q) {
+  if (s.limit === 0) s.limit = store.settings.sessionSize;
+  let room = s.limit - s.seen.size;
+  return q.filter((id) => {
+    if (s.seen.has(KK.cardKey(id))) return true;
+    if (room <= 0) return false;
+    room--; return true;
+  });
+}
+function refill(s) {
+  s.queue = limited(s, store.queue(s.deck, s.tense, Date.now(), s.extraNew));
+  s.waitingUntil = null;
+  next(s);
+}
+function next(s) {
+  s.revealed = false; s.fly = null;
+  clearTimeout(s.waitTimer);
+  if (!s.queue.length) {
+    s.current = null;
+    const up = store.upcomingLearning(s.deck, s.tense).find(([id]) => s.seen.has(KK.cardKey(id)));
+    s.waitingUntil = up ? up[1] : null;
+    if (s.waitingUntil) s.waitTimer = setTimeout(() => { if (ui.overlays.includes(s)) { refill(s); render(); } }, Math.max(0, s.waitingUntil - Date.now()) + 200);
+    render();
+    return;
+  }
+  const id = s.queue.shift();
+  s.current = id;
+  s.seen.add(KK.cardKey(id));
+  const item = store.item(id.item);
+  if (id.tense && item) s.person = Math.floor(Math.random() * Math.max(1, (tenseRows(item, id.tense) || [1]).length));
+  if (store.settings.autoSpeak && !id.tense && id.direction === 'de2en' && item) Speaker.speak(item.german, true);
+  render();
+}
+function reveal(s) {
+  if (s.revealed || !s.current) return;
+  s.revealed = true;
+  render();
+  if (!store.settings.autoSpeak) return;
+  const item = store.item(s.current.item);
+  if (s.current.tense) { const row = (tenseRows(item, s.current.tense) || [])[s.person]; if (row) Speaker.speak(row.form, true); }
+  else if (s.current.direction === 'en2de') Speaker.speak(item.german, true);
+}
+function swipe(s, rating, toRight) {
+  if (!s.current || s.fly) return;
+  const id = s.current;
+  s.fly = toRight ? 'fly-right' : 'fly-left';
+  const card = document.querySelector('.card');
+  if (card) card.classList.add(s.fly);
+  setTimeout(() => rate(s, id, rating), 180);
+}
+function rate(s, id, r) {
+  if (!sameCard(s.current, id)) return;
+  Speaker.stop();
+  store.answer(id, r);
+  s.reviewed++;
+  // When the queue runs out, pick up learning cards that have come due again.
+  if (!s.queue.length) s.queue = limited(s, store.queue(s.deck, s.tense, Date.now(), s.extraNew)).filter((x) => !sameCard(x, id));
+  next(s);
+}
+
+function renderStudy(s) {
+  const title = s.tense ? `${KK.deckFullTitle(s.deck)} · ${s.tense}` : KK.deckFullTitle(s.deck);
+  const right = `<button class="btn toggle-btn ${store.settings.autoSpeak ? 'on' : ''}" id="autoSpeak" title="Read the German aloud automatically">${store.settings.autoSpeak ? '🔊' : '🔇'} Read aloud</button>`;
+  let body;
+  const item = s.current && store.item(s.current.item);
+  if (s.current && item) body = studyCard(s, item, s.current);
+  else if (s.waitingUntil) {
+    body = `<div class="center-box"><div class="big-ico">⌛</div><div style="font-weight:600">Next card in</div>
+      <div class="timer" id="timer" data-until="${s.waitingUntil}">${countdown(s.waitingUntil)}</div>
+      <div class="muted">Cards you're still learning come back after a short gap.</div>
+      <button class="btn" data-close>End session</button></div>`;
+  } else {
+    const more = store.queue(s.deck, s.tense, Date.now(), s.extraNew).filter((id) => !s.seen.has(KK.cardKey(id))).length;
+    let extra = '';
+    if (s.seen.size >= s.limit && more > 0) extra = `<button class="btn primary" id="keepGoing">Keep going: ${Math.min(more, store.settings.sessionSize)} more</button>`;
+    else if (store.stats(s.deck, s.tense).new > 0) extra = '<button class="btn primary" id="learnMore">Learn 10 more</button>';
+    body = `<div class="center-box"><div class="big-ico" style="color:var(--green)">✔</div>
+      <h2 style="margin:0">${s.reviewed > 0 ? 'Done for now' : 'Nothing due'}</h2>
+      <div class="muted">${s.reviewed > 0 ? `You reviewed ${plural(s.reviewed, 'card')}.` : 'All cards here are scheduled for later.'}</div>
+      ${extra}<button class="btn" data-close>Close</button></div>`;
+  }
+  return `<div class="sheet tall">${head(title, '<button class="btn" data-close>Done</button>', right)}<div class="sheet-body">${body}</div></div>`;
+}
+function countdown(until) {
+  const t = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}
+setInterval(() => { const t = $('timer'); if (t) t.textContent = countdown(+t.dataset.until); }, 500);
+
+const HINT = 'Space shows the answer · → knew it · ← didn\'t';
+
+function studyCard(s, item, id) {
+  const top = `<div class="study-top"><span>${esc(id.tense ? `${id.tense} · ${KK.tenseEnglish(id.tense)}` : KK.directionShort(id.direction))}</span><span>${s.queue.length + 1} left</span></div>`;
+  const content = id.tense ? tenseContent(s, item, id.tense) : vocabContent(s, item, id);
+  return `<div class="study">${top}<div class="card ${s.fly || ''}" id="card">${content}</div>${controls(s, id)}</div>`;
+}
+
+const germanText = (item) => `<div class="big ${genderClass(item)}">${esc(item.german)} ${speakBtn(item.german)}</div>`;
+const meaningText = (item) => (item.meaning ? `<div class="meaning">= ${esc(item.meaning)} ${speakBtn(item.meaning)}</div>` : '');
+function details(item) {
+  return (item.forms ? `<div class="forms">${esc(item.forms)}</div>` : '')
+    + (item.example ? `<div class="example" data-speak="${esc(item.example)}" title="Click to hear it">${esc(item.example)}</div>` : '')
+    + (item.notes ? `<div class="notes">${esc(item.notes)}</div>` : '')
+    + `<div class="chapters">${esc(item.chapters.join(' · '))}</div>`;
+}
+
+function vocabContent(s, item, id) {
+  const promptGerman = id.direction === 'de2en';
+  let h = `<div class="kind">${kindLabel(item)}</div>`;
+  h += promptGerman ? germanText(item) : `<div class="big">${esc(item.english)}</div>`;
+  if (s.revealed) {
+    h += '<hr>';
+    h += promptGerman ? meaningText(item) + `<div class="mid">${esc(item.english)}</div>` : germanText(item) + meaningText(item);
+    h += details(item);
+  }
+  if (item.type === KK.TYPE.verb && (promptGerman || s.revealed)) h += `<button class="btn" data-tenses="${esc(item.id)}" title="Tense table (T)">▦ Tenses</button>`;
+  if (!s.revealed) h += `<div class="hint">${HINT}</div>`;
+  return h;
+}
+
+function tenseContent(s, item, tense) {
+  const rows = tenseRows(item, tense) || [];
+  const row = rows[s.person];
+  const parts = store.verbParts(item);
+  let h = `<div class="big">${esc(parts ? KK.displayInfinitive(parts) : item.german)}</div><div class="muted" style="font-size:18px">${esc(item.english)}</div>
+    <div class="pill"><span>${esc(tense)}</span><span>·</span><span class="who">${esc(row ? row.pronoun : '')}</span></div>`;
+  if (s.revealed && row) {
+    const answer = tense === 'Imperativ' ? row.form : `${row.pronoun.split('/')[0]} ${row.form}`;
+    h += `<div class="big" style="font-size:28px;cursor:pointer" data-speak="${esc(row.form)}">${esc(answer)}</div>`;
+    const t = (store.conjugation(item) || []).find((x) => x.name === tense);
+    if (t) h += `<div class="table-box">${tenseTable(t, row.pronoun)}</div>`;
+    h += `<button class="btn" data-tenses="${esc(item.id)}" data-tense="${esc(tense)}" data-highlight="${esc(row.pronoun)}">▦ All tenses</button>`;
+  } else h += `<div class="hint">${HINT}</div>`;
+  return h;
+}
+
+function controls(s, id) {
+  if (store.settings.fourButtons && s.revealed) {
+    const p = store.fsrs.previewIntervals(store.state(id));
+    return `<div class="controls">${KK.RATINGS.map((r) => `<button class="rate r${r}" data-rate="${r}" title="${r}">${KK.RATING_LABEL[r]}<small>${p[r]}</small></button>`).join('')}</div>`;
+  }
+  return `<div class="controls"><button class="btn tint-red" data-answer="again" title="←">✕ Didn't know</button>
+    ${s.revealed ? '' : '<button class="btn show" id="showBtn" title="Space">Show</button>'}
+    <button class="btn tint-green" data-answer="good" title="→">✓ Knew it</button></div>`;
+}
+
+// ───────────── Tense table (ConjugationView) ─────────────
+
+function tenseTable(t, highlight) {
+  return `<div class="table-title">${esc(t.name)} · ${esc(t.english)}</div><table class="table">${t.rows.map((r) =>
+    `<tr class="${r.pronoun === highlight ? 'hl' : ''}"><td>${esc(r.pronoun)}</td><td>${esc(r.form)}</td></tr>`).join('')}</table>`;
+}
+function renderTenses(o) {
+  const item = store.item(o.itemID);
+  const p = item && store.verbParts(item);
+  let body;
+  if (p) {
+    const ts = KK.tenses(p);
+    const t = ts.find((x) => x.name === o.selected) || ts[0];
+    const meta = [`Hilfsverb: ${p.auxiliary}`, p.particle ? `trennbar (${p.particle}-)` : null, p.preposition].filter(Boolean).join(' · ');
+    body = `<div style="font-size:22px;font-weight:600">${esc(KK.displayInfinitive(p))} ${speakBtn(KK.displayInfinitive(p))}</div>
+      <div class="muted">${esc(item.english)}</div><div class="small muted" style="margin:2px 0 12px">${esc(meta)}</div>
+      <div class="chips" id="chips">${ts.map((x) => `<button class="chip ${x.name === t.name ? 'sel' : ''}" data-chip="${esc(x.name)}">${esc(x.name)}<small>${esc(x.english)}</small></button>`).join('')}</div>
+      <div style="margin-top:12px" class="selectable">${tenseTable(t, o.highlight)}</div>
+      <div class="tiny faint" style="margin-top:14px">${p.fromWiktionary ? 'Principal parts from Wiktionary and your sheet; other forms by rule.'
+        : 'Built from your sheet\'s forms by rule. Exact forms load from Wiktionary after the next sync.'}</div>`;
+  } else {
+    body = `<div class="muted">No verb forms found for \u201C${esc(item ? item.german : '')}\u201D. Check its Plural / Forms column in the sheet (e.g. \u201Cspricht · sprach · hat gesprochen\u201D).</div>`;
+  }
+  return `<div class="sheet narrow">${head('Tenses', '', '<button class="btn" data-close>Done</button>')}<div class="sheet-body">${body}</div></div>`;
+}
+
+// ───────────── Card detail + edit (CardDetailView) ─────────────
+
+function renderDetail(o, top) {
+  const item = store.item(o.itemID);
+  if (!item) return `<div class="sheet narrow">${head('Card', '<button class="btn" data-close>Done</button>', '')}<div class="sheet-body"><div class="empty">Word not found</div></div></div>`;
+  const now = Date.now();
+  const status = KK.DIRECTIONS.map((d) => {
+    const st = store.state(KK.cardID(item.id, d));
+    const txt = st.phase === 'new' ? 'New' : st.due <= now ? 'Due now' : `Next review in ${KK.FSRS.format((st.due - now) / 1000)}`;
+    return `<div class="status-row"><b>${KK.directionShort(d)}</b><span>${txt}</span>${st.phase === 'new' ? '' : `<span class="muted">${plural(st.reps, 'review')}</span>`}</div>`;
+  }).join('');
+  const body = `<div class="face-title" style="color:var(--blue)">FRONT</div>
+    <div class="card-face"><div class="kind tiny faint" style="letter-spacing:.15em;font-weight:700">${kindLabel(item)}</div>
+      <div style="font-size:26px;font-weight:600" class="${genderClass(item)}">${esc(item.german)} ${speakBtn(item.german)}</div>
+      ${item.type === KK.TYPE.verb ? `<button class="btn" data-tenses="${esc(item.id)}">▦ Tenses</button>` : ''}</div>
+    <div class="face-title" style="color:var(--green)">BACK</div>
+    <div class="card-face">${item.meaning ? `<div style="font-size:19px;font-weight:500">= ${esc(item.meaning)}</div>` : ''}
+      <div style="font-size:21px">${esc(item.english)}</div>
+      ${item.forms ? `<div class="muted">${esc(item.forms)}</div>` : ''}
+      ${item.example ? `<div style="font-style:italic;cursor:pointer" data-speak="${esc(item.example)}">${esc(item.example)}</div>` : ''}
+      ${item.notes ? `<div class="small muted">${esc(item.notes)}</div>` : ''}</div>
+    ${status}<div class="tiny faint" style="padding:4px">${esc(item.chapters.join(' · '))}</div>
+    ${top ? renderMenu('overlay') : ''}`;
+  return `<div class="sheet narrow">${head('Card', '<button class="btn" data-close>Done</button>', '<button class="icon" id="detailMore" title="More">⋯</button>')}<div class="sheet-body">${body}</div></div>`;
+}
+
+function openEdit(item, detail) {
+  openOverlay({ type: 'edit', item, detail, saving: false, error: null,
+    f: { german: item.german, meaning: item.meaning || '', english: item.english, type: item.type, forms: item.forms, example: item.example, notes: item.notes } });
+}
+function renderEdit(o) {
+  const f = o.f;
+  const field = (key, label) => `<div class="form-row col"><span class="lbl">${esc(label)}</span>
+    <textarea class="text" rows="1" id="ed-${key}" data-field="${key}">${esc(f[key])}</textarea></div>`;
+  const ok = f.german.trim() && f.english.trim();
+  const body = `<div class="form-section"><h3>Front</h3><div class="form-box">${field('german', 'German')}
+      <div class="form-row"><span class="lbl">Type</span><select class="text" id="ed-type">${KK.WORD_TYPES.map((t) => `<option ${t.raw === f.type ? 'selected' : ''}>${t.raw}</option>`).join('')}</select></div></div></div>
+    <div class="form-section"><h3>Back</h3><div class="form-box">${field('meaning', 'Bedeutung (German meaning, optional)')}${field('english', 'English')}
+      ${field('forms', f.type === KK.TYPE.verb ? 'Forms: er-form · Präteritum · Perfekt' : 'Plural / forms')}${field('example', 'Example sentence')}${field('notes', 'Notes')}</div></div>
+    ${o.item.source ? `<div class="form-foot">Saved to the \u201C${esc(o.item.source.tab)}\u201D tab of your Google Sheet.</div>` : ''}
+    ${auth.signedIn && !auth.canEdit ? '<div class="form-foot warn">Your Google sign-in only allows reading. Sign in again in Settings and allow editing.</div>' : ''}
+    ${o.error ? `<div class="form-foot error">${esc(o.error)}</div>` : ''}`;
+  const save = o.saving ? '<span class="spinner"></span>' : `<button class="btn primary" id="editSave" ${ok ? '' : 'disabled'}>Save</button>`;
+  return `<div class="sheet narrow">${head('Edit card', '<button class="btn" data-close>Cancel</button>', save)}<div class="sheet-body">${body}</div></div>`;
+}
+async function saveEdit(o) {
+  const f = o.f, t = (x) => x.trim();
+  const neu = Object.assign({}, o.item, { german: t(f.german), english: t(f.english), type: f.type, meaning: t(f.meaning) || null,
+    forms: t(f.forms), example: t(f.example), notes: t(f.notes) });
+  o.saving = true; o.error = null; render();
+  try {
+    const newID = await store.update(o.item, neu);
+    if (o.detail) o.detail.itemID = newID;
+    ui.overlays = ui.overlays.filter((x) => x !== o);
+  } catch (e) { o.error = e.message; }
+  o.saving = false; render();
+}
+
+// ───────────── Settings (SettingsView) ─────────────
+
+function renderSettings(o) {
+  const st = store.settings;
+  const sw = (id, on) => `<input type="checkbox" class="switch" id="${id}" ${on ? 'checked' : ''}>`;
+  const stepper = (id, label) => `<div class="form-row"><span class="lbl">${label}</span><div class="stepper"><button data-step="${id}" data-d="-1">−</button><button data-step="${id}" data-d="1">+</button></div></div>`;
+  let account;
+  if (!auth.configured) account = '<div class="form-row muted small">Google sign-in isn\'t set up in this build yet: add the Desktop OAuth client to Windows/Personal.json and rebuild.</div>';
+  else if (auth.signedIn) {
+    account = `<div class="form-row"><span class="lbl">Signed in</span><span class="muted">${esc(auth.email || 'Google account')}</span></div>
+      ${auth.canEdit ? '' : '<div class="form-row col"><span class="warn small">This sign-in only lets KarteiKarte read your sheets. To edit cards, sign in again and allow editing.</span><button class="btn" id="reSignIn" style="align-self:flex-start">Sign in again to allow editing</button></div>'}
+      <div class="form-row"><button class="btn danger" id="signOut">Sign out</button></div>`;
+  } else if (auth.signingIn) {
+    account = '<div class="form-row"><span class="spinner"></span><span class="lbl">Finish signing in in your web browser…</span><button class="btn" id="cancelSignIn">Cancel</button></div>';
+  } else account = '<div class="form-row"><button class="btn primary" id="signIn">Sign in with Google</button></div>';
+  if (ui.authError) account += `<div class="form-row error small">${esc(ui.authError)}</div>`;
+
+  const de = Speaker.german;
+  const folder = api.sharedName();
+  const upd = updateInfo;
+  const updText = { checking: 'Checking…', upToDate: 'You have the newest version.', available: `KarteiKarte for Windows ${upd.version} is available.`,
+    downloading: 'Downloading and installing…', failed: upd.message }[upd.state] || '';
+  const updBtn = upd.state === 'available' ? `<button class="btn primary" id="updGo">Update to ${esc(upd.version)}</button>`
+    : ['checking', 'downloading'].includes(upd.state) ? '<span class="spinner"></span>' : '<button class="btn" id="updCheck">Check for updates</button>';
+
+  const body = `
+  <div class="form-section"><h3>Google account</h3><div class="form-box">${account}</div>
+    <div class="form-foot">KarteiKarte reads your Google Sheets and writes only when you save a card you edited. Your sheets stay private.</div></div>
+  <div class="form-section"><h3>Vocabulary source</h3><div class="form-box">
+    <div class="form-row col"><span class="lbl">Google Sheets link</span><textarea class="text" rows="2" id="sheetLink" spellcheck="false">${esc(st.sheetLink)}</textarea></div>
+    <div class="form-row"><button class="btn" id="setSync" ${store.syncing ? 'disabled' : ''}>Sync now</button>${store.syncing ? '<span class="spinner"></span>' : ''}
+      <span class="lbl"></span>${store.library.syncedAt ? `<span class="small muted">Last sync ${relative(store.library.syncedAt)}</span>` : ''}</div>
+    ${store.lastError ? `<div class="form-row error small">${esc(store.lastError)}</div>` : ''}
+    <div class="form-row"><button class="btn" id="importXLSX">Import an .xlsx file instead…</button>${o.importError ? `<span class="error small">${esc(o.importError)}</span>` : ''}</div></div>
+    <div class="form-foot">Every tab whose first column is headed German becomes a deck; tabs starting with _ are skipped. Add a tab and sync to get a new deck.</div></div>
+  <div class="form-section"><h3>Words looked up in WortBar</h3><div class="form-box">
+    <div class="form-row col"><span class="lbl">WortBar's spreadsheet link</span><textarea class="text" rows="2" id="lookupLink" spellcheck="false">${esc(st.lookupSheetLink)}</textarea></div></div>
+    <div class="form-foot">The spreadsheet WortBar saves your lookups to. Its \u201Cwords i had to look up\u201D tab becomes a deck, so new lookups show up at the next sync. Leave empty to turn this off.</div></div>
+  <div class="form-section"><h3>Daily study</h3><div class="form-box">
+    ${stepper('sessionSize', `Cards per study session: <b>${st.sessionSize}</b>`)}
+    ${stepper('newPerDay', `New words per day: <b>${st.newPerDay}</b>`)}
+    <div class="form-row col"><span>Target recall: <b>${Math.round(st.retention * 100)}%</b></span>
+      <input type="range" id="retention" min="0.8" max="0.97" step="0.01" value="${st.retention}">
+      <span class="small muted">Higher means more frequent reviews. 90% is the recommended FSRS default.</span></div>
+    <div class="form-row"><span class="lbl">Read words aloud automatically</span>${sw('autoSpeakSw', st.autoSpeak)}</div>
+    <div class="form-row"><span class="lbl">Show Again / Hard / Good / Easy buttons</span>${sw('fourSw', st.fourButtons)}</div>
+    <div class="form-row"><span class="lbl">German → English cards</span>${sw('dirDE', st.directions.includes('de2en'))}</div>
+    <div class="form-row"><span class="lbl">English → German cards</span>${sw('dirEN', st.directions.includes('en2de'))}</div>
+    <div class="form-row"><span class="lbl">German voice</span><span class="small ${de ? 'muted' : 'warn'}">${de ? esc(de.name) : 'None installed'}</span></div></div>
+    ${de ? '' : '<div class="form-foot warn">To hear German, add a voice: Windows Settings → Time &amp; language → Speech → Manage voices → Add voices → Deutsch (Deutschland). Then restart KarteiKarte.</div>'}</div>
+  <div class="form-section"><h3>Sync progress with your Mac and iPhone</h3><div class="form-box">
+    ${folder ? `<div class="form-row"><span class="lbl">Folder</span><span class="small muted" title="${esc(folder)}">${esc(folder.split(/[\\/]/).pop())}</span></div>
+      <div class="form-row"><button class="btn danger" id="stopFolder">Stop syncing progress</button></div>`
+      : '<div class="form-row"><button class="btn" id="chooseFolder">Choose a folder…</button></div>'}</div>
+    <div class="form-foot">Pick the same iCloud Drive folder you chose on the Mac and iPhone (with iCloud for Windows, for example iCloud Drive › KarteiKarte). Review progress is merged card by card.</div></div>
+  <div class="form-section"><h3>About</h3><div class="form-box">
+    <div class="form-row"><span class="lbl">Version</span><span class="muted">${esc(info.title)}</span></div>
+    <div class="form-row"><span class="lbl small ${upd.state === 'failed' ? 'error' : 'muted'}">${esc(updText)}</span>${updBtn}</div>
+    <div class="form-row"><button class="link" id="ghLink">KarteiKarte on GitHub</button></div></div></div>`;
+  return `<div class="sheet narrow tall">${head('Settings', '', '<button class="btn" data-close>Done</button>')}<div class="sheet-body" data-keep-scroll="settings">${body}</div></div>`;
+}
+
+// ───────────── Listen (ListenView) ─────────────
+
+function startListen(deck) { openOverlay({ type: 'listen', deck, mode: 'deEn', index: 0, playing: false, shuffled: false, gap: 3, order: store.items(deck) }); }
+function listenSegments(o, item) {
+  return o.mode === 'deEn'
+    ? [{ text: item.german, german: true, pauseAfter: 1.2 }, { text: item.german, german: true, pauseAfter: 0.8 }, { text: item.english, german: false, pauseAfter: o.gap }]
+    : [{ text: item.english, german: false, pauseAfter: o.gap }, { text: item.german, german: true, pauseAfter: 1.5 }];
+}
+function listenPlay(o) {
+  if (!o.order[o.index]) return;
+  o.playing = true; render();
+  Speaker.play(listenSegments(o, o.order[o.index]), () => {
+    if (!o.playing) return;
+    if (o.index + 1 < o.order.length) { o.index++; listenPlay(o); } else { o.playing = false; render(); }
+  });
+}
+function listenPause(o) { o.playing = false; Speaker.stop(); render(); }
+function listenStep(o, d) {
+  const was = o.playing;
+  listenPause(o);
+  o.index = Math.min(Math.max(0, o.index + d), Math.max(0, o.order.length - 1));
+  if (was) listenPlay(o); else render();
+}
+function renderListen(o) {
+  const item = o.order[o.index];
+  const body = `<div class="listen">
+    <div class="seg"><button class="${o.mode === 'deEn' ? 'on' : ''}" data-mode="deEn">German → English</button><button class="${o.mode === 'enDe' ? 'on' : ''}" data-mode="enDe">English → German</button></div>
+    <div class="muted">${o.mode === 'deEn' ? 'German word, short gap, German again, then the English.' : 'English word, then a pause for you to say the German, then the answer.'}</div>
+    <div class="now">${item ? `<div class="a">${esc(o.mode === 'deEn' ? item.german : item.english)}</div><div class="b">${esc(o.mode === 'deEn' ? item.english : item.german)}</div>
+      <div class="tiny faint">${o.index + 1} of ${o.order.length}</div>` : '<div class="muted">No words in this deck.</div>'}</div>
+    ${Speaker.german ? '' : '<div class="warn small">No German voice is installed, so German is read with another voice. Add one in Windows Settings → Time &amp; language → Speech.</div>'}
+    <div class="transport"><button class="icon" id="lPrev" title="Previous">⏮</button>
+      <button class="play" id="lPlay" title="Play / pause (Space)">${o.playing ? '⏸' : '▶'}</button>
+      <button class="icon" id="lNext" title="Next">⏭</button></div>
+    <div class="row"><span>Pause</span><input type="range" id="lGap" min="1" max="8" step="0.5" value="${o.gap}"><span style="width:40px">${o.gap.toFixed(1)}s</span></div>
+    <div class="row" style="justify-content:space-between"><span>Shuffle</span><input type="checkbox" class="switch" id="lShuffle" ${o.shuffled ? 'checked' : ''}></div></div>`;
+  return `<div class="sheet narrow tall">${head(`Listen: ${o.deck.title}`, '<button class="btn" data-close>Done</button>', '')}<div class="sheet-body">${body}</div></div>`;
+}
+
+// ───────────── Events ─────────────
+
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('button, [data-deck], [data-item], [data-speak], .menu .mi');
+  const inMenu = e.target.closest('#menu');
+  if (ui.menu && !inMenu && !(t && ['deckMore', 'detailMore', 'drillBtn'].includes(t.id))) { ui.menu = null; render(); if (!t) return; }
+  if (!t) return;
+  const o = topOverlay();
+  if (t.dataset.speak !== undefined) { e.stopPropagation(); Speaker.speak(t.dataset.speak, true); return; }
+  if (t.dataset.expand) { e.stopPropagation(); ui.expanded.has(t.dataset.expand) ? ui.expanded.delete(t.dataset.expand) : ui.expanded.add(t.dataset.expand); render(); return; }
+  if (t.dataset.deck) { ui.selection = t.dataset.deck; ui.search = ''; $('main').scrollTop = 0; render(); return; }
+  if (t.dataset.tenses) {
+    e.stopPropagation();
+    openOverlay({ type: 'tenses', itemID: t.dataset.tenses, selected: t.dataset.tense || (o && o.type === 'study' && o.current && o.current.tense) || 'Präsens', highlight: t.dataset.highlight || null });
+    return;
+  }
+  if (t.dataset.item) { openOverlay({ type: 'detail', itemID: t.dataset.item }); return; }
+  if (t.dataset.close !== undefined) { closeOverlay(); return; }
+  if (t.dataset.chip) { o.selected = t.dataset.chip; render(); return; }
+  if (t.dataset.menu) { const fn = menuActions[t.dataset.menu]; ui.menu = null; render(); if (fn) fn(t.dataset.arg); return; }
+  if (t.dataset.rate) { rate(o, o.current, +t.dataset.rate); return; }
+  if (t.dataset.answer) { swipe(o, t.dataset.answer === 'good' ? 3 : 1, t.dataset.answer === 'good'); return; }
+  if (t.dataset.mode) { o.mode = t.dataset.mode; if (o.playing) listenPlay(o); else render(); return; }
+  if (t.dataset.step) {
+    const k = t.dataset.step, d = +t.dataset.d;
+    const [lo, hi] = k === 'sessionSize' ? [5, 500] : [0, 200];
+    store.set(k, Math.min(hi, Math.max(lo, store.settings[k] + d * 5)));
+    return;
+  }
+  const deck = findDeck(ui.selection);
+  switch (t.id) {
+    case 'syncBtn': case 'emptySync': case 'setSync': store.sync(); break;
+    case 'settingsBtn': openOverlay({ type: 'settings' }); break;
+    case 'signAgain': api.signOut(); doSignIn(); break;
+    case 'emptySignIn': case 'signIn': doSignIn(); break;
+    case 'reSignIn': api.signOut(); doSignIn(); break;
+    case 'signOut': api.signOut(); break;
+    case 'cancelSignIn': api.cancelSignIn(); break;
+    case 'updateBtn': case 'updGo': api.installUpdate(); break;
+    case 'updCheck': api.checkForUpdate(); break;
+    case 'ghLink': api.open(`https://github.com/${info.repo}`); break;
+    case 'studyBtn': startStudy(deck); break;
+    case 'listenBtn': startListen(deck); break;
+    case 'drillBtn':
+      if (ui.menu) { ui.menu = null; render(); break; }
+      showMenu(t, '<div class="mh">Drill one tense of this deck\'s verbs</div>' + KK.TENSES.map((x) => `<button class="mi" data-menu="drill" data-arg="${esc(x.name)}">${esc(x.name)} · ${esc(x.english)}</button>`).join(''), { matchWidth: true });
+      break;
+    case 'deckMore':
+      if (ui.menu) { ui.menu = null; render(); break; }
+      showMenu(t, '<button class="mi danger" data-menu="resetDeck">Reset progress for this deck</button>', { alignRight: true });
+      break;
+    case 'detailMore': {
+      if (ui.menu) { ui.menu = null; render(); break; }
+      const item = store.item(o.itemID);
+      showMenu(t, `<button class="mi" data-menu="edit">✎ Edit…</button>${item && item.source ? '<button class="mi" data-menu="openSheet">▦ Open in Google Sheets</button>' : ''}
+        <hr><button class="mi danger" data-menu="resetItem">↺ Reset progress for this word</button>`, { alignRight: true });
+      break;
+    }
+    case 'confirmGo': { const fn = o.action; ui.overlays.pop(); fn(); render(); break; }
+    case 'showBtn': reveal(o); break;
+    case 'keepGoing': o.limit += store.settings.sessionSize; refill(o); break;
+    case 'learnMore': o.extraNew += 10; o.limit = Math.max(o.limit, o.seen.size + 10); refill(o); break;
+    case 'autoSpeak': store.set('autoSpeak', !store.settings.autoSpeak); break;
+    case 'editSave': saveEdit(o); break;
+    case 'importXLSX': {
+      const r = await api.importXLSX();
+      if (!r) break;
+      if (r.error) o.importError = r.error; else { o.importError = null; store.importSheets(r.sheets); }
+      render(); break;
+    }
+    case 'chooseFolder': { const f = await api.sharedChoose(); if (f) { store.pullSharedProgress(); store.saveProgress(); } render(); break; }
+    case 'stopFolder': api.sharedClear(); render(); break;
+    case 'lPlay': o.playing ? listenPause(o) : listenPlay(o); break;
+    case 'lPrev': listenStep(o, -1); break;
+    case 'lNext': listenStep(o, 1); break;
+    default: break;
+  }
+});
+
+// Clicking the study card shows the answer.
+document.addEventListener('click', (e) => {
+  const o = topOverlay();
+  if (o && o.type === 'study' && e.target.closest('#card') && !e.target.closest('button, [data-speak]')) reveal(o);
+});
+// Clicking the dimmed background closes sheets that have nothing to lose.
+document.addEventListener('mousedown', (e) => {
+  if (e.target.classList && e.target.classList.contains('overlay')) {
+    const o = topOverlay();
+    if (o && ['tenses', 'detail', 'confirm', 'settings'].includes(o.type)) closeOverlay();
+  }
+});
+
+const menuActions = {
+  drill: (tense) => startStudy(findDeck(ui.selection), tense),
+  resetDeck: () => {
+    const d = findDeck(ui.selection);
+    confirmDialog(`Reset all review progress for ${KK.deckFullTitle(d)}?`, "Every card in this deck goes back to new. This can't be undone.", () => store.resetDeck(d), 'Reset progress');
+  },
+  edit: () => { const o = topOverlay(); openEdit(store.item(o.itemID), o); },
+  openSheet: () => { const it = store.item(topOverlay().itemID); if (it && it.source) api.open(KK.sheetURL(it.source.spreadsheet)); },
+  resetItem: () => { const it = store.item(topOverlay().itemID); confirmDialog('Reset review progress for this word?', 'Both of its cards go back to new.', () => store.resetItem(it), 'Reset'); },
+};
+
+document.addEventListener('input', (e) => {
+  const t = e.target, o = topOverlay();
+  if (t.id === 'search') {
+    ui.search = t.value;
+    render();
+  } else if (t.dataset.field && o && o.type === 'edit') {
+    o.f[t.dataset.field] = t.value;
+    const b = $('editSave'); if (b) b.disabled = !(o.f.german.trim() && o.f.english.trim());
+  } else if (t.id === 'retention') { store.settings.retention = +t.value; api.storeSet('retention', +t.value); t.previousElementSibling.innerHTML = `Target recall: <b>${Math.round(+t.value * 100)}%</b>`; }
+  else if (t.id === 'lGap') { o.gap = +t.value; t.nextElementSibling.textContent = o.gap.toFixed(1) + 's'; }
+});
+document.addEventListener('change', (e) => {
+  const t = e.target, o = topOverlay();
+  switch (t.id) {
+    case 'sheetLink': store.set('sheetLink', t.value.trim()); break;
+    case 'lookupLink': store.set('lookupSheetLink', t.value.trim()); break;
+    case 'retention': store.set('retention', +t.value); break;
+    case 'autoSpeakSw': store.set('autoSpeak', t.checked); break;
+    case 'fourSw': store.set('fourButtons', t.checked); break;
+    case 'dirDE': case 'dirEN': {
+      const d = t.id === 'dirDE' ? 'de2en' : 'en2de';
+      let dirs = store.settings.directions.filter((x) => x !== d);
+      if (t.checked) dirs.push(d); else if (!dirs.length) dirs = [d];   // keep at least one direction
+      store.set('directions', KK.DIRECTIONS.filter((x) => dirs.includes(x)));
+      break;
+    }
+    case 'ed-type': o.f.type = t.value; render(); break;
+    case 'lShuffle':
+      listenPause(o); o.shuffled = t.checked;
+      o.order = t.checked ? store.items(o.deck).map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]) : store.items(o.deck);
+      o.index = 0; render(); break;
+    default: break;
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  const o = topOverlay();
+  const typing = e.target.matches && e.target.matches('input[type=text], input:not([type]), textarea, select');
+  if (e.key === 'Escape') {
+    if (ui.menu) { ui.menu = null; render(); return; }
+    if (o) { e.preventDefault(); closeOverlay(); }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') { e.preventDefault(); store.sync(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key === ',') { e.preventDefault(); if (!o || o.type !== 'settings') openOverlay({ type: 'settings' }); return; }
+  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (o && o.type === 'study' && o.current) {
+    const item = store.item(o.current.item);
+    if (e.key === ' ') { e.preventDefault(); reveal(o); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); store.settings.fourButtons && o.revealed ? rate(o, o.current, 3) : swipe(o, 3, true); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); store.settings.fourButtons && o.revealed ? rate(o, o.current, 1) : swipe(o, 1, false); }
+    else if (['1', '2', '3', '4'].includes(e.key) && store.settings.fourButtons && o.revealed) { e.preventDefault(); rate(o, o.current, +e.key); }
+    else if (e.key.toLowerCase() === 't' && item && item.type === KK.TYPE.verb && !o.current.tense && (o.current.direction === 'de2en' || o.revealed)) {
+      openOverlay({ type: 'tenses', itemID: item.id, selected: 'Präsens', highlight: null });
+    }
+  } else if (o && o.type === 'listen' && e.key === ' ') { e.preventDefault(); o.playing ? listenPause(o) : listenPlay(o); }
+});
+
+// ───────────── Start-up: pull the sheet when the app opens or comes back, at most every 10 minutes ─────────────
+
+function autoSync() {
+  store.pullSharedProgress();
+  if (store.library.syncedAt && Date.now() - store.library.syncedAt < 600000) return;
+  store.sync();
+}
+api.on('app:focus', () => { auth = api.authStatus(); if (!info.snapshot) autoSync(); });
+render();
+setInterval(() => { if (!topOverlay() || topOverlay().type !== 'study') renderSidebar(); }, 60000);   // due counts change with time
+
+api.on('snapshot:run', (view) => {
+  const deck = store.allDecks().find((d) => d.kind === 'chapter') || store.allDecks()[0];
+  if (deck) ui.selection = KK.deckID(deck);
+  const verb = store.library.items.find((i) => i.type === KK.TYPE.verb && store.verbParts(i));
+  if (view === 'study' && deck) { startStudy(deck); const o = topOverlay(); if (view === 'study' && o.current) reveal(o); }
+  else if (view === 'drill' && deck) startStudy(store.allDecks()[0], 'Präteritum');
+  else if (view === 'detail' && verb) openOverlay({ type: 'detail', itemID: verb.id });
+  else if (view === 'tenses' && verb) openOverlay({ type: 'tenses', itemID: verb.id, selected: 'Perfekt' });
+  else if (view === 'settings') openOverlay({ type: 'settings' });
+  else if (view === 'listen' && deck) startListen(deck);
+  else if (view === 'edit' && verb) { openOverlay({ type: 'detail', itemID: verb.id }); openEdit(verb, topOverlay()); }
+  render();
+  setTimeout(() => api.snapshotReady(), 300);
+});
+if (!info.snapshot) autoSync();

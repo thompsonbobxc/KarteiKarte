@@ -1,0 +1,7 @@
+{
+  "_comment": "Copy this file to Personal.json (which git ignores) and fill it in. build.sh copies it into the app. The Google client is a 'Desktop app' OAuth client (Google Cloud Console → Clients → Create client → Desktop app). defaultSheetId and lookupSheetId are optional, are only used by ./build.sh --run, and are left out of releases.",
+  "googleClientId": "1234567890-abcdefg.apps.googleusercontent.com",
+  "googleClientSecret": "GOCSPX-…",
+  "defaultSheetId": "",
+  "lookupSheetId": ""
+}
