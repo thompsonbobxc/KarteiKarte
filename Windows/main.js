@@ -77,7 +77,7 @@ ipcMain.handle('http', async (_e, method, url, opts = {}) => {
   if (!allowedHost(url)) return { status: 0, text: 'blocked' };
   try {
     const r = await net.fetch(url, { method, body: opts.body, headers: Object.assign({ 'User-Agent': UA }, opts.headers || {}), cache: 'no-store' });
-    return { status: r.status, text: await r.text() };
+    return { status: r.status, text: await r.text(), retryAfter: r.headers.get('retry-after') };
   } catch (e) { return { status: 0, text: String(e.message || e) }; }
 });
 

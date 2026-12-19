@@ -737,6 +737,8 @@
   }
 
   // Wiktionary (WiktionaryVerbs)
+  /** Wikimedia rate-limits (429) requests whose User-Agent doesn't say where the client comes from. */
+  const WIKTIONARY_UA = 'KarteiKarte/1.0 (https://github.com/thompsonbobxc/KarteiKarte)';
   const wiktionaryURL = (inf) => 'https://de.wiktionary.org/w/api.php?' + [['action', 'parse'], ['page', inf], ['prop', 'wikitext'],
     ['format', 'json'], ['formatversion', '2'], ['redirects', '1']].map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
 
@@ -900,10 +902,17 @@
     }
     conjugation(item) { const p = this.verbParts(item); return p ? tenses(p) : null; }
 
+    /** Retries up to twice after a 429 or 5xx, waiting for Retry-After (default 2 s, 1–30 s, times the attempt). */
     async fetchWiktionary(inf) {
       try {
-        const r = await this.io.http('GET', wiktionaryURL(inf), {});
-        if (r.status !== 200) return null;
+        let r = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          r = await this.io.http('GET', wiktionaryURL(inf), { headers: { 'User-Agent': WIKTIONARY_UA } });
+          if (r.status === 200) break;
+          if (!(r.status === 429 || r.status >= 500) || attempt >= 2) return null;   // 0 = offline: try again later
+          const wait = parseFloat(r.retryAfter);
+          await (this.io.sleep || ((ms) => new Promise((res) => setTimeout(res, ms))))(Math.min(Math.max(isNaN(wait) ? 2 : wait, 1), 30) * (1 + attempt) * 1000);
+        }
         let text = null;
         try { text = JSON.parse(r.text).parse.wikitext; } catch (e) { text = null; }
         return text == null ? {} : parseWiktionary(text);
@@ -916,13 +925,15 @@
       try {
         const missing = Array.from(new Set(this.library.items.filter((i) => i.type === TYPE.verb).map((i) => verbParts(i))
           .filter(Boolean).map((p) => p.infinitive))).filter((inf) => this.wiktionary[inf] == null);
-        let i = 0;
+        let i = 0, failedBatches = 0;
         while (i < missing.length) {
           const batch = missing.slice(i, i + 4);
           i += batch.length;
           const results = await Promise.all(batch.map(async (inf) => [inf, await this.fetchWiktionary(inf)]));
           for (const [inf, w] of results) if (w) this.wiktionary[inf] = w;
-          if (results.every((r) => r[1] == null)) break;   // offline: try again next sync
+          // Three batches in a row with nothing back means offline or blocked: try again next sync.
+          failedBatches = results.every((r) => r[1] == null) ? failedBatches + 1 : 0;
+          if (failedBatches >= 3) break;
           if (i % 40 === 0 || i >= missing.length) { this.partsCache.clear(); this.io.save('wiktionary.json', this.wiktionary); this.changed(); }
         }
         this.partsCache.clear();
@@ -1121,7 +1132,7 @@
     cardFromJSON, cardToJSON, progressFromJSON, progressToJSON, mergeProgress,
     spreadsheetID, sheetURL, exportURL, layout, itemFromRow, verbFormsFromWortBar, isLookupTabName, libraryFrom, libraryToJSON, libraryFromJSON,
     quoted, column, pathEscaped, fetchURL, tabsURL, valuesURL, writeURL, writeBody, parseSheets, APIError,
-    TENSES, tenseEnglish, PRONOUNS, verbParts, refine, tenses, displayInfinitive, wiktionaryURL, parseWiktionary,
+    TENSES, tenseEnglish, PRONOUNS, verbParts, refine, tenses, displayInfinitive, WIKTIONARY_UA, wiktionaryURL, parseWiktionary,
     speakable, capitalizedFirst, Store, MESSAGES,
   };
 });

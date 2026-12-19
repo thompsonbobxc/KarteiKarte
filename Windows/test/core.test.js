@@ -253,6 +253,24 @@ function fakeIO(opts = {}) {
   for (let i = 0; i < 20 && sS.enriching; i++) await new Promise((res) => setTimeout(res, 10));   // the sync started one already
   ok('enrich verbs', sS.wiktionary.sprechen && sS.verbParts(sS.item('sprechen')).fromWiktionary && JSON.parse(ioS.files['wiktionary.json']).sprechen);
 
+  // Wiktionary: the app's User-Agent, retries after 429 with Retry-After, gives up after 3 failed batches in a row.
+  const calls = [], waits = [];
+  const ioW = fakeIO();
+  ioW.sleep = async (ms) => { waits.push(ms); };
+  let answers = [{ status: 429, text: '', retryAfter: '5' }, { status: 503, text: '' }, { status: 200, text: JSON.stringify({ parse: { wikitext: F.wikitext[0] } }) }];
+  ioW.http = async (m, url, o) => { calls.push(o.headers['User-Agent']); return answers.shift() || { status: 404, text: '' }; };
+  const sW = new KK.Store(ioW, () => t);
+  const wres = await sW.fetchWiktionary('sprechen');
+  ok('wiktionary retries', wres['Präsens_ich'] === 'spreche' && eq(waits, [5000, 4000]) && calls.length === 3, waits);
+  ok('wiktionary User-Agent', calls.every((u) => u === 'KarteiKarte/1.0 (https://github.com/thompsonbobxc/KarteiKarte)'));
+  answers = [{ status: 404, text: '' }];
+  ok('wiktionary 404 not retried', (await sW.fetchWiktionary('x')) === null);
+  const verbsLib = { items: Array.from({ length: 20 }, (_, i) => ({ id: 'v' + i, german: 'machen' + 'abcdefghijklmnopqrst'[i] + 'en', english: 'x', type: 'Verb', forms: 'macht · machte · hat gemacht', example: '', notes: '', chapters: ['c'] })), chapters: ['c'] };
+  sW.apply(KK.libraryFromJSON(verbsLib));
+  calls.length = 0; ioW.http = async () => { calls.push(1); return { status: 0, text: '' }; };
+  await sW.enrichVerbs();
+  ok('enrich gives up after 3 failed batches', calls.length === 12, calls.length);
+
   console.log(fails ? `\n${fails} of ${n} checks FAILED` : `All ${n} core checks passed.`);
   process.exit(fails ? 1 : 0);
 })();

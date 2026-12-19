@@ -3,13 +3,13 @@
 The Windows app is a port of the Mac app's Swift code. This file records which Mac commit it matches and where each
 feature lives, so later Mac changes can be ported.
 
-**Matches Mac commit:** `8ec3792` (Label every field in the card editor), 2026-12-19
+**Matches Mac commit:** `03ec437` (Fix Wiktionary verb check being rate-limited), 2026-12-19
 **Windows version:** 1.0.0
 
 To see what has changed on the Mac since then:
 
 ```bash
-git log --oneline 8ec3792..HEAD -- Sources
+git log --oneline 03ec437..HEAD -- Sources
 ```
 
 Port those commits, update the commit above, bump the Windows patch version and release
@@ -32,6 +32,7 @@ Port those commits, update the commit above, bump the Windows patch version and 
 | progress.json (same format) and the shared progress folder, merged card by card | `Core/Store.swift` (`ProgressFile`, sync folder) | `src/core.js` (progress JSON, `pullSharedProgress`, `saveProgress`), `main.js` (`shared:*`) |
 | Reset progress for a word or a deck | `Core/Store.swift` | `src/core.js`, `src/app.js` (⋯ menus) |
 | Verb conjugator, irregular verbs, separable / reflexive / complement verbs, Wiktionary refinement and cache | `Core/Verbs.swift` | `src/core.js` (Verbs), `Store.enrichVerbs` |
+| Wiktionary requests: app User-Agent, up to 2 retries after 429 / 5xx using Retry-After, stop after 3 failed batches in a row | `Core/Verbs.swift` (`WiktionaryVerbs.fetch`), `Core/Store.swift` (`enrichVerbs`) | `src/core.js` (`WIKTIONARY_UA`, `Store.fetchWiktionary`, `Store.enrichVerbs`), `main.js` (`http` passes Retry-After) |
 | Sidebar: Study / Chapters (with word-type sub-decks) / Word types, due badges, error with "Sign in again" | `App/ContentView.swift` | `src/app.js` (`renderSidebar`) |
 | Deck view: Due / New / Learned, Study now / ahead, Listen, verb tense drill menu, search, word list | `App/ContentView.swift` (`DeckView`, `WordRow`) | `src/app.js` (`renderMain`) |
 | Study: Space reveals, ← / → didn't know / knew it, 1–4 with the four-button option, T opens tenses, read-aloud off by default, session size, "Keep going", "Learn 10 more", waiting timer | `App/StudyView.swift` | `src/app.js` (Study) |

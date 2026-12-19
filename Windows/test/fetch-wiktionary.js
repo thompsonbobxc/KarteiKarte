@@ -20,7 +20,7 @@ console.log(`${infs.length} verbs, ${todo.length} to fetch`);
     const inf = todo[i];
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const r = await fetch(KK.wiktionaryURL(inf), { headers: { 'User-Agent': 'KarteiKarte-Windows-tests/1.0 (personal vocabulary app)' } });
+        const r = await fetch(KK.wiktionaryURL(inf), { headers: { 'User-Agent': KK.WIKTIONARY_UA } });
         statuses[r.status] = (statuses[r.status] || 0) + 1;
         if (r.status === 429) { await new Promise((res) => setTimeout(res, 5000 * (attempt + 1))); continue; }
         if (r.status === 200) { const j = await r.json(); have[inf] = (j.parse && j.parse.wikitext) || ''; }
@@ -28,7 +28,7 @@ console.log(`${infs.length} verbs, ${todo.length} to fetch`);
       } catch (e) { break; /* try again next run */ }
     }
     if (i % 40 === 0) { fs.writeFileSync(out, JSON.stringify(have)); process.stdout.write('.'); }
-    await new Promise((r) => setTimeout(r, 400));   // a polite pace
+    await new Promise((r) => setTimeout(r, 100));
   }
   console.log('\nanswers:', JSON.stringify(statuses));
   fs.writeFileSync(out, JSON.stringify(have));
