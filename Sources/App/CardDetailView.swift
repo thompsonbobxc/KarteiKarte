@@ -143,17 +143,17 @@ struct EditCardView: View {
         NavigationStack {
             Form {
                 Section("Front") {
-                    TextField("German", text: $german, axis: .vertical)
+                    field("German", $german)
                     Picker("Type", selection: $type) {
                         ForEach(WordType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                 }
                 Section("Back") {
-                    TextField("Bedeutung (German meaning, optional)", text: $meaning, axis: .vertical)
-                    TextField("English", text: $english, axis: .vertical)
-                    TextField(type == .verb ? "Forms: er-form · Präteritum · Perfekt" : "Plural / forms", text: $forms, axis: .vertical)
-                    TextField("Example sentence", text: $example, axis: .vertical)
-                    TextField("Notes", text: $notes, axis: .vertical)
+                    field("Bedeutung (German meaning, optional)", $meaning)
+                    field("English", $english)
+                    field(type == .verb ? "Forms: er-form · Präteritum · Perfekt" : "Plural / forms", $forms)
+                    field("Example sentence", $example)
+                    field("Notes", $notes)
                 }
                 Section {
                     if let tab = item.source?.tab {
@@ -185,6 +185,14 @@ struct EditCardView: View {
         .onAppear {
             german = item.german; meaning = item.meaning ?? ""; english = item.english; type = item.type
             forms = item.forms; example = item.example; notes = item.notes
+        }
+    }
+
+    /// A text field with its label always visible above it.
+    private func field(_ label: String, _ text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            TextField(label, text: text, axis: .vertical).labelsHidden()
         }
     }
 
