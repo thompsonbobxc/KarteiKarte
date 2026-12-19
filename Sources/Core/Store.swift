@@ -189,7 +189,7 @@ public final class Store: ObservableObject {
         let missing = Array(Set(library.items.compactMap { $0.type == .verb ? Conjugator.parts(for: $0)?.infinitive : nil })
             .filter { wiktionary[$0] == nil })
         guard !missing.isEmpty else { return }
-        var i = 0
+        var i = 0, failedBatches = 0
         while i < missing.count {
             let batch = Array(missing[i..<min(i + 4, missing.count)])
             i += batch.count
@@ -200,7 +200,9 @@ public final class Store: ObservableObject {
                 return out
             }
             for (inf, w) in results { if let w { wiktionary[inf] = w } }
-            if results.allSatisfy({ $0.1 == nil }) { break }   // offline: try again next sync
+            // Three batches in a row with nothing back means offline or blocked: try again next sync.
+            failedBatches = results.allSatisfy({ $0.1 == nil }) ? failedBatches + 1 : 0
+            if failedBatches >= 3 { break }
             if i % 40 == 0 || i >= missing.count {
                 partsCache.removeAll()
                 Self.save(wiktionary, dir.appendingPathComponent("wiktionary.json"))

@@ -168,3 +168,27 @@ do {
     precondition(SheetsAPI.quoted("Bob's tab") == "'Bob''s tab'", "quote")
     print("WortBar lookups ok:", lib.items.map(\.german))
 }
+
+// Live Wiktionary check, as the app runs it: batches of 4 at once.  CoreTest <xlsx> --wiktionary [count]
+if let k = CommandLine.arguments.firstIndex(of: "--wiktionary") {
+    let n = CommandLine.arguments.count > k + 1 ? Int(CommandLine.arguments[k + 1]) ?? 40 : 40
+    let verbs = Array(Set(lib.items.compactMap { $0.type == .verb ? Conjugator.parts(for: $0)?.infinitive : nil })).sorted().prefix(n)
+    let sem = DispatchSemaphore(value: 0)
+    Task.detached {
+        var ok = 0, empty = 0, failed: [String] = []
+        let list = Array(verbs)
+        var i = 0
+        while i < list.count {
+            let batch = Array(list[i..<min(i + 4, list.count)]); i += batch.count
+            await withTaskGroup(of: (String, [String: String]?).self) { g in
+                for v in batch { g.addTask { (v, await WiktionaryVerbs.fetch(v)) } }
+                for await (v, r) in g {
+                    if let r { if r.isEmpty { empty += 1 } else { ok += 1 } } else { failed.append(v) }
+                }
+            }
+        }
+        print("Wiktionary: \(ok) with tables, \(empty) without, \(failed.count) failed \(failed)")
+        sem.signal()
+    }
+    sem.wait()
+}

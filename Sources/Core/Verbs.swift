@@ -332,6 +332,8 @@ extension String {
 // MARK: - Wiktionary (same source WortBar uses)
 
 public enum WiktionaryVerbs {
+    public static let userAgent = "KarteiKarte/1.0 (https://github.com/thompsonbobxc/KarteiKarte)"
+
     /// Raw "Deutsch Verb Übersicht" parameters for an infinitive; empty when Wiktionary has none.
     public static func fetch(_ infinitive: String) async -> [String: String]? {
         var c = URLComponents(string: "https://de.wiktionary.org/w/api.php")!
@@ -341,10 +343,18 @@ public enum WiktionaryVerbs {
             .init(name: "formatversion", value: "2"), .init(name: "redirects", value: "1"),
         ]
         var req = URLRequest(url: c.url!)
-        req.setValue("DeutschFlashcards/1.0 (personal vocabulary app)", forHTTPHeaderField: "User-Agent")
+        // Wikimedia rate-limits (429) requests whose User-Agent doesn't say where the client comes from.
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 20
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }   // nil = try again later
+        var data = Data()
+        for attempt in 0..<3 {
+            guard let (d, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse else { return nil }          // offline: try again later
+            if http.statusCode == 200 { data = d; break }
+            guard http.statusCode == 429 || http.statusCode >= 500, attempt < 2 else { return nil }
+            let wait = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 2
+            try? await Task.sleep(nanoseconds: UInt64(min(max(wait, 1), 30) * Double(1 + attempt) * 1e9))
+        }
         struct R: Decodable { struct P: Decodable { let wikitext: String }; let parse: P? }
         guard let text = (try? JSONDecoder().decode(R.self, from: data))?.parse?.wikitext else { return [:] }
         return parse(text)
