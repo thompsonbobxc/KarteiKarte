@@ -128,6 +128,25 @@ const ab2 = KK.refine(JSON.parse(JSON.stringify(ab)), w2);
 ok('refine', ab2.fromWiktionary && ab2.impDu === 'häng' && ab2.pretIch === 'hing', ab2);
 ok('speakable', KK.speakable('abhängen von (+ Dat.) / jdm. etw.') === 'abhängen von ,  jemandem etwas' || KK.speakable('a (+ Dat.)') === 'a');
 
+// Separable verbs (Mac 24a9d2c): the prefix survives in every simple tense, however the forms were written.
+ok('wortbar separable forms', KK.verbFormsFromWortBar('zusammenhalten: hielt zusammen, hat zusammengehalten', 'zusammenhalten') === 'haltet zusammen · hielt zusammen · hat zusammengehalten');
+const z = verb('zusammenhalten', 'zusammenhaltet · hielt zusammen · hat zusammengehalten');
+ok('one-piece er-form keeps prefix', row(z, 'Präteritum')[4] === 'hieltet zusammen', row(z, 'Präteritum'));
+KK.refine(z, { 'Präsens_ich': 'halte zusammen', 'Präsens_du': 'hältst zusammen', 'Präsens_er, sie, es': 'hält zusammen',
+  'Präteritum_ich': 'hielt zusammen', 'Konjunktiv II_ich': 'hielte zusammen', 'Partizip II': 'zusammengehalten' });
+ok('refined separable', row(z, 'Präsens')[2] === 'hält zusammen' && row(z, 'Präsens')[4] === 'haltet zusammen' && row(z, 'Konjunktiv II')[0] === 'hielte zusammen');
+ok('refined separable imperative, perfect', row(z, 'Imperativ')[1] === 'Haltet zusammen!' && row(z, 'Perfekt')[0] === 'habe zusammengehalten');
+const ue = verb('sich überlegen', 'überlegt sich · überlegte sich · hat sich überlegt');
+KK.refine(ue, { 'Präteritum_ich': 'legte über', 'Partizip II': 'übergelegt' });
+ok('überlegen keeps sheet forms', row(ue, 'Präteritum')[0] === 'überlegte mich' && row(ue, 'Perfekt')[2] === 'hat sich überlegt');
+const um = verb('umgehen mit (+ Dat.)', 'geht um · ging um · ist umgegangen');
+KK.refine(um, { 'Präteritum_ich': 'umging', 'Partizip II': 'umgangen' });
+ok('umgehen keeps sheet forms', row(um, 'Präteritum')[0] === 'ging um' && row(um, 'Perfekt')[0] === 'bin umgegangen');
+const sf = verb('schwerfallen', 'fällt schwer · fiel schwer · ist schwergefallen');
+KK.refine(sf, { 'Präsens_ich': '–', 'Präteritum_ich': 'fiel schwer', 'Partizip II': 'schwergefallen' });
+ok('en dash is a missing form', row(sf, 'Präsens')[0] !== '–' && row(sf, 'Präsens')[0] === 'falle schwer', row(sf, 'Präsens'));
+ok('prefix from Präteritum', verb('aufhören', 'hört · hörte auf · hat aufgehört').particle === 'auf');
+
 // ── 5. xlsx (a tiny workbook built here) ──
 function zip(files) {
   const parts = [], central = [];

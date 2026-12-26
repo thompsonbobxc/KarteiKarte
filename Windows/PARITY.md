@@ -3,13 +3,13 @@
 The Windows app is a port of the Mac app's Swift code. This file records which Mac commit it matches and where each
 feature lives, so later Mac changes can be ported.
 
-**Matches Mac commit:** `03ec437` (Fix Wiktionary verb check being rate-limited), 2026-12-19
+**Matches Mac commit:** `24a9d2c` (Keep the prefix of separable verbs in every tense, Mac 1.0.1), 2026-12-26
 **Windows version:** 1.0.0
 
 To see what has changed on the Mac since then:
 
 ```bash
-git log --oneline 03ec437..HEAD -- Sources
+git log --oneline 24a9d2c..HEAD -- Sources
 ```
 
 Port those commits, update the commit above, bump the Windows patch version and release
@@ -32,6 +32,7 @@ Port those commits, update the commit above, bump the Windows patch version and 
 | progress.json (same format) and the shared progress folder, merged card by card | `Core/Store.swift` (`ProgressFile`, sync folder) | `src/core.js` (progress JSON, `pullSharedProgress`, `saveProgress`), `main.js` (`shared:*`) |
 | Reset progress for a word or a deck | `Core/Store.swift` | `src/core.js`, `src/app.js` (⋯ menus) |
 | Verb conjugator, irregular verbs, separable / reflexive / complement verbs, Wiktionary refinement and cache | `Core/Verbs.swift` | `src/core.js` (Verbs), `Store.enrichVerbs` |
+| Separable verbs: prefix from the er-form or the Präteritum, one-piece er-forms split, Wiktionary's prefix adopted only when the participles match (else the sheet's forms are kept), "–" counts as missing | `Core/Verbs.swift` (`parts`, `refine`), `Core/SheetImporter.swift` (`verbForms(fromWortBar:)`) | `src/core.js` (`verbParts`, `refine`, `verbFormsFromWortBar`) |
 | Wiktionary requests: app User-Agent, up to 2 retries after 429 / 5xx using Retry-After, stop after 3 failed batches in a row | `Core/Verbs.swift` (`WiktionaryVerbs.fetch`), `Core/Store.swift` (`enrichVerbs`) | `src/core.js` (`WIKTIONARY_UA`, `Store.fetchWiktionary`, `Store.enrichVerbs`), `main.js` (`http` passes Retry-After) |
 | Sidebar: Study / Chapters (with word-type sub-decks) / Word types, due badges, error with "Sign in again" | `App/ContentView.swift` | `src/app.js` (`renderSidebar`) |
 | Deck view: Due / New / Learned, Study now / ahead, Listen, verb tense drill menu, search, word list | `App/ContentView.swift` (`DeckView`, `WordRow`) | `src/app.js` (`renderMain`) |

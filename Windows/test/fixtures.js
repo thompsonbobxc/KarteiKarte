@@ -38,6 +38,8 @@ const wortbar = { name: 'Words I had to look up', hidden: false, rows: [
   ['16/12/2026', 'verfolgt', 'German', 'pursued', 'English', 'verfolgt', '', 'verb', 'verfolgen: verfolgte, hat verfolgt – Präsens or Imperativ (verfolgt)', '1'],
   ['17/12/2026', 'to hand over', 'English', 'übergeben', 'German', 'übergeben', '', 'verb', 'übergeben: übergab, hat übergeben', '1'],
   ['17/12/2026', 'sammeln', 'German', 'to collect', 'English', '', '', 'verb', 'sammeln: sammelte, hat gesammelt', '1'],
+  ['26/12/2026', 'zusammenhalten', 'German', 'to stick together', 'English', '', '', 'verb', 'zusammenhalten: hielt zusammen, hat zusammengehalten', '1'],
+  ['26/12/2026', 'to arrive', 'English', 'ankommen', 'German', 'ankommen', '', 'verb', 'ankommen: kam an, ist angekommen', '1'],
   ['17/12/2026', 'das Glück haben', 'German', 'to be lucky', 'English', '', '', 'noun', '', '1'],
 ]};
 
@@ -61,7 +63,9 @@ const verbRows = [
   ['küssen', 'küsst · küsste · hat geküsst'], ['heißen', 'heißt · hieß · hat geheißen'], ['senden', 'sendet · sandte · hat gesandt'],
   ['nehmen', 'nimmt · nahm · hat genommen'], ['laufen', 'läuft · lief · ist gelaufen'], ['kaputt', 'x · y · z'], ['gehen', 'geht · ging'],
   ['schwimmen …', 'schwimmt · schwamm · ist geschwommen'], ['es gibt', 'gibt · gab · hat gegeben'], ['rechnen', 'rechnet · rechnete · hat gerechnet'],
-  ['Ski fahren', 'fährt Ski · fuhr Ski · ist Ski gefahren'], ['anfangen', 'fängt an · fing an · hat angefangen'], ['bekommen', 'bekommt · bekam · hat bekommen'],
+  ['zusammenhalten', 'zusammenhaltet · hielt zusammen · hat zusammengehalten'], ['sich überlegen', 'überlegt sich · überlegte sich · hat sich überlegt'],
+  ['umgehen mit (+ Dat.)', 'geht um · ging um · ist umgegangen'], ['schwerfallen', 'fällt schwer · fiel schwer · ist schwergefallen'],
+  ['aufhören', 'hört · hörte auf · hat aufgehört'], ['Ski fahren', 'fährt Ski · fuhr Ski · ist Ski gefahren'], ['anfangen', 'fängt an · fing an · hat angefangen'], ['bekommen', 'bekommt · bekam · hat bekommen'],
 ].map(([german, forms]) => ({ id: german.toLowerCase().split(/\s+/).filter(Boolean).join(' '), german, english: 'x', type: 'Verb', forms, example: '', notes: '', chapters: ['c'] }));
 
 const wikitext = [

@@ -376,12 +376,15 @@
     const lemma = trimWS(grammar.slice(0, i));
     const rest = splitNE(grammar.slice(i + 1), ',').map(trimWS);
     if (rest.length !== 2 || lemma.toLowerCase() !== infinitive.toLowerCase()) return '';
-    let stem = lemma;
+    // Separable verbs: "zusammenhalten: hielt zusammen, …" -> "haltet zusammen", not "zusammenhaltet".
+    const past = splitNE(rest[0], ' ');
+    const particle = past.length > 1 && lemma.toLowerCase().startsWith(past[past.length - 1].toLowerCase()) ? past[past.length - 1] : null;
+    let stem = particle ? dropFirstChars(lemma, chars(particle).length) : lemma;
     if (stem.endsWith('eln') || stem.endsWith('ern')) stem = stem.slice(0, -1);
     else if (stem.endsWith('en')) stem = stem.slice(0, -2);
     else if (stem.endsWith('n')) stem = stem.slice(0, -1);
     const er = stem.endsWith('t') || stem.endsWith('d') ? stem + 'et' : stem + 't';
-    return `${er} · ${rest[0]} · ${rest[1]}`;
+    return `${er}${particle ? ' ' + particle : ''} · ${rest[0]} · ${rest[1]}`;
   }
 
   const isLookupTabName = (name) => { const n = name.toLowerCase(); return n.includes('look up') || n.includes('looked up') || n.includes('lookup'); };
@@ -645,12 +648,20 @@
     const words = (s) => splitNE(s, ' ').filter((x) => !drop.has(x.toLowerCase()));
     const er = words(f[0]), pret = words(f[1]), perf = words(f[2]);
     if (!er.length || !pret.length || perf.length < 2) return null;
-    let particle = er.length > 1 ? er[er.length - 1] : null;
-    if (particle && !verb.startsWith(particle.toLowerCase())) particle = null;
+    // The separable prefix stands last in either finite form: "hält zusammen", "hielt zusammen".
+    const prefixIn = (w) => {
+      if (w.length < 2) return null;
+      const l = w[w.length - 1].toLowerCase();
+      return verb.startsWith(l) && l !== verb ? l : null;
+    };
+    const particle = prefixIn(er) ?? prefixIn(pret);
+    let erFinite = er[0];
+    // An er-form written in one piece ("zusammenhaltet") loses the prefix, which the tables add back.
+    if (particle && er.length === 1 && erFinite.toLowerCase().startsWith(particle)) erFinite = dropFirstChars(erFinite, chars(particle).length);
     const base = particle ? dropFirstChars(verb, chars(particle).length) : verb;
     const aux = ['ist', 'sind', 'bin'].includes(perf[0]) ? 'sein' : 'haben';
     const p = { infinitive: verb, baseInfinitive: base, particle, complement, reflexive, preposition: prep,
-      presIch: '', presDu: '', presEr: er[0], pretIch: pret[0], k2Ich: '', impDu: '',
+      presIch: '', presDu: '', presEr: erFinite, pretIch: pret[0], k2Ich: '', impDu: '',
       participle: perf[perf.length - 1], auxiliary: aux, fromWiktionary: false };
     fillByRule(p);
     return p;
@@ -661,10 +672,25 @@
   /** Apply de.wiktionary.org's "Deutsch Verb Übersicht" fields (Conjugator.refine). */
   function refine(p, w) {
     if (!w || !Object.keys(w).length) return p;
+    const wikiParticiple = w['Partizip II'] != null ? trimWS(w['Partizip II'].split(',')[0]) : '';
+    if (w['Präteritum_ich'] != null) {
+      const past = splitNE(w['Präteritum_ich'].split(',')[0], ' ');
+      if (past.length) {
+        const last = past[past.length - 1];
+        const wikiParticle = past.length > 1 && p.infinitive.startsWith(last) ? last : null;
+        if (wikiParticle !== p.particle) {
+          // Same spelling, different verb (über·legen / überlegen, um·gehen / umgehen): keep the sheet's forms.
+          if (p.particle != null || !wikiParticle || wikiParticiple !== p.participle) return p;
+          p.particle = wikiParticle;
+          p.baseInfinitive = dropFirstChars(p.infinitive, chars(wikiParticle).length);
+          fillByRule(p);
+        }
+      }
+    }
     const finite = (key) => {
       if (w[key] == null) return null;
       let v = trimWS(w[key].split(',')[0]);
-      if (!v || v === '—' || v === '-') return null;
+      if (!v || ['—', '–', '-'].includes(v)) return null;
       v = v.split('!').join('');
       const parts = splitNE(v, ' ').filter((x) => !['sich', 'dich', 'mich'].includes(x));
       if (p.particle && parts[parts.length - 1] === p.particle) parts.pop();
@@ -679,7 +705,7 @@
       if ((v = finite('Konjunktiv II_ich'))) p.k2Ich = v;
       if ((v = finite('Imperativ Singular'))) p.impDu = v;
     }
-    if (w['Partizip II'] != null) { const v = trimWS(w['Partizip II'].split(',')[0]); if (v) p.participle = v; }
+    if (wikiParticiple) p.participle = wikiParticiple;
     p.fromWiktionary = true;
     return p;
   }
