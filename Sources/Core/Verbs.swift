@@ -93,9 +93,15 @@ public enum Conjugator {
             s.split(separator: " ").map(String.init).filter { !drop.contains($0.lowercased()) }
         }
         let er = words(f[0]), pret = words(f[1]), perf = words(f[2])
-        guard let erFinite = er.first, let pretFinite = pret.first, perf.count >= 2 else { return nil }
-        var particle = er.count > 1 ? er.last : nil
-        if let p = particle, !verb.hasPrefix(p.lowercased()) { particle = nil }
+        guard var erFinite = er.first, let pretFinite = pret.first, perf.count >= 2 else { return nil }
+        // The separable prefix stands last in either finite form: "hält zusammen", "hielt zusammen".
+        func prefix(in w: [String]) -> String? {
+            guard w.count > 1, let l = w.last?.lowercased(), verb.hasPrefix(l), l != verb else { return nil }
+            return l
+        }
+        let particle = prefix(in: er) ?? prefix(in: pret)
+        // An er-form written in one piece ("zusammenhaltet") loses the prefix, which the tables add back.
+        if let p = particle, er.count == 1, erFinite.lowercased().hasPrefix(p) { erFinite = String(erFinite.dropFirst(p.count)) }
         let base = particle.map { String(verb.dropFirst($0.count)) } ?? verb
         let aux = ["ist", "sind", "bin"].contains(perf[0]) ? "sein" : "haben"
         let participle = perf.last!
@@ -226,9 +232,20 @@ public enum Conjugator {
     /// Apply the "Deutsch Verb Übersicht" parameters from de.wiktionary.org.
     public static func refine(_ p: inout VerbParts, with w: [String: String]) {
         guard !w.isEmpty else { return }
+        let wikiParticiple = w["Partizip II"]?.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespaces) ?? ""
+        if let past = w["Präteritum_ich"]?.components(separatedBy: ",").first?.split(separator: " ").map(String.init), !past.isEmpty {
+            let wikiParticle = past.count > 1 && p.infinitive.hasPrefix(past.last!) ? past.last : nil
+            if wikiParticle != p.particle {
+                // Same spelling, different verb (über·legen / überlegen, um·gehen / umgehen): keep the sheet's forms.
+                guard p.particle == nil, let wp = wikiParticle, wikiParticiple == p.participle else { return }
+                p.particle = wp
+                p.baseInfinitive = String(p.infinitive.dropFirst(wp.count))
+                fillByRule(&p)
+            }
+        }
         func finite(_ key: String) -> String? {
             guard var v = w[key]?.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespaces), !v.isEmpty,
-                  v != "—", v != "-" else { return nil }
+                  !["—", "–", "-"].contains(v) else { return nil }
             v = v.replacingOccurrences(of: "!", with: "")
             let skip: Set<String> = ["sich", "dich", "mich"]
             var parts: [String] = v.split(separator: " ").map(String.init).filter { !skip.contains($0) }
@@ -243,9 +260,7 @@ public enum Conjugator {
             if let v = finite("Konjunktiv II_ich") { p.k2Ich = v }
             if let v = finite("Imperativ Singular") { p.impDu = v }
         }
-        if let v = w["Partizip II"]?.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespaces), !v.isEmpty {
-            p.participle = v
-        }
+        if !wikiParticiple.isEmpty { p.participle = wikiParticiple }
         p.fromWiktionary = true
     }
 

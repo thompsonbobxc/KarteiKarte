@@ -192,3 +192,56 @@ if let k = CommandLine.arguments.firstIndex(of: "--wiktionary") {
     }
     sem.wait()
 }
+
+// Separable verbs: the prefix survives in every simple tense, however the forms were written.
+do {
+    func verb(_ g: String, _ f: String) -> VocabItem {
+        SheetImporter.library(from: [XLSXSheet(name: "T", hidden: false, rows: [["German", "English", "Type", "Plural / Forms"], [g, "x", "Verb", f]])]).items[0]
+    }
+    func row(_ p: VerbParts, _ t: String, _ i: Int) -> String { Conjugator.tenses(p).first { $0.name == t }!.rows[i].form }
+    precondition(SheetImporter.verbForms(fromWortBar: "zusammenhalten: hielt zusammen, hat zusammengehalten", infinitive: "zusammenhalten")
+                 == "haltet zusammen · hielt zusammen · hat zusammengehalten")
+    // Forms as saved by earlier versions, before the next sync.
+    var z = Conjugator.parts(for: verb("zusammenhalten", "zusammenhaltet · hielt zusammen · hat zusammengehalten"))!
+    precondition(row(z, "Präteritum", 4) == "hieltet zusammen", row(z, "Präteritum", 4))
+    Conjugator.refine(&z, with: ["Präsens_ich": "halte zusammen", "Präsens_du": "hältst zusammen", "Präsens_er, sie, es": "hält zusammen",
+                                 "Präteritum_ich": "hielt zusammen", "Konjunktiv II_ich": "hielte zusammen", "Partizip II": "zusammengehalten"])
+    precondition(row(z, "Präsens", 2) == "hält zusammen" && row(z, "Präsens", 4) == "haltet zusammen" && row(z, "Konjunktiv II", 0) == "hielte zusammen")
+    precondition(row(z, "Imperativ", 1) == "Haltet zusammen!" && row(z, "Perfekt", 0) == "habe zusammengehalten")
+    // Wiktionary describes the other verb of the same spelling: keep the sheet's forms.
+    var u = Conjugator.parts(for: verb("sich überlegen", "überlegt sich · überlegte sich · hat sich überlegt"))!
+    Conjugator.refine(&u, with: ["Präteritum_ich": "legte über", "Partizip II": "übergelegt"])
+    precondition(row(u, "Präteritum", 0) == "überlegte mich" && row(u, "Perfekt", 2) == "hat sich überlegt")
+    var g = Conjugator.parts(for: verb("umgehen mit (+ Dat.)", "geht um · ging um · ist umgegangen"))!
+    Conjugator.refine(&g, with: ["Präteritum_ich": "umging", "Partizip II": "umgangen"])
+    precondition(row(g, "Präteritum", 0) == "ging um" && row(g, "Perfekt", 0) == "bin umgegangen")
+    print("Separable verbs OK")
+}
+
+// Every verb in the app's own data against Wiktionary's forms.  CoreTest <xlsx> --library <data folder>
+if let k = CommandLine.arguments.firstIndex(of: "--library"), CommandLine.arguments.count > k + 1 {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[k + 1])
+    let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+    let mine = try decoder.decode(Library.self, from: Data(contentsOf: dir.appendingPathComponent("library.json")))
+    let wiki = try JSONDecoder().decode([String: [String: String]].self, from: Data(contentsOf: dir.appendingPathComponent("wiktionary.json")))
+    var checked = 0, separable = 0, kept: [String] = [], wrong: [String] = []
+    for item in mine.items where item.type == .verb {
+        guard var p = Conjugator.parts(for: item) else { wrong.append("no table: \(item.german)"); continue }
+        let sheetParticiple = p.participle
+        guard let w = wiki[p.infinitive], !w.isEmpty else { continue }
+        Conjugator.refine(&p, with: w)
+        if !p.fromWiktionary { kept.append("\(item.german) (\(sheetParticiple))"); continue }
+        checked += 1
+        if p.particle != nil { separable += 1 }
+        let tables = Conjugator.tenses(p)
+        for (key, tense, i) in [("Präsens_ich", "Präsens", 0), ("Präsens_du", "Präsens", 1), ("Präsens_er, sie, es", "Präsens", 2),
+                                ("Präteritum_ich", "Präteritum", 0), ("Konjunktiv II_ich", "Konjunktiv II", 0)] {
+            guard let want = w[key]?.components(separatedBy: ",").first, let form = tables.first(where: { $0.name == tense })?.rows[i].form else { continue }
+            let skip = Set(["sich", "mich", "dich"] + (p.complement?.split(separator: " ").map(String.init) ?? []))
+            func bare(_ s: String) -> [String] { s.split(separator: " ").map(String.init).filter { !skip.contains($0) } }
+            if bare(want) != bare(form) { wrong.append("\(item.german) \(key): \(form) / Wiktionary \(want)") }
+        }
+    }
+    print("Library verbs: \(checked) compared with Wiktionary (\(separable) separable), sheet forms kept for \(kept)")
+    print("Differences: \(wrong.count)"); wrong.forEach { print(" ", $0) }
+}

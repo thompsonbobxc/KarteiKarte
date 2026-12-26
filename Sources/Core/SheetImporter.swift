@@ -169,17 +169,20 @@ public enum SheetImporter {
 
     /// WortBar writes "laufen: lief, ist gelaufen". Turn that into the sheet's "er-form · Präteritum · Perfekt";
     /// the er-form is a regular guess that the Wiktionary check corrects (läuft).
-    static func verbForms(fromWortBar grammar: String, infinitive: String) -> String {
+    public static func verbForms(fromWortBar grammar: String, infinitive: String) -> String {
         guard let r = grammar.range(of: #"^([^:;–]+): ([^,;–]+), ([^;–]+)$"#, options: .regularExpression),
               r == grammar.startIndex..<grammar.endIndex else { return "" }
         let parts = grammar.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
         let lemma = parts[0], rest = parts[1].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         guard rest.count == 2, lemma.lowercased() == infinitive.lowercased() else { return "" }
-        var stem = lemma
+        // Separable verbs: "zusammenhalten: hielt zusammen, …" -> "haltet zusammen", not "zusammenhaltet".
+        let past = rest[0].split(separator: " ").map(String.init)
+        let particle = past.count > 1 && lemma.lowercased().hasPrefix(past.last!.lowercased()) ? past.last! : nil
+        var stem = particle.map { String(lemma.dropFirst($0.count)) } ?? lemma
         if stem.hasSuffix("eln") || stem.hasSuffix("ern") { stem.removeLast() }
         else if stem.hasSuffix("en") { stem.removeLast(2) } else if stem.hasSuffix("n") { stem.removeLast() }
         let er = stem.hasSuffix("t") || stem.hasSuffix("d") ? stem + "et" : stem + "t"
-        return "\(er) · \(rest[0]) · \(rest[1])"
+        return "\(er)\(particle.map { " " + $0 } ?? "") · \(rest[0]) · \(rest[1])"
     }
 
     public enum ImportError: Error, LocalizedError {
