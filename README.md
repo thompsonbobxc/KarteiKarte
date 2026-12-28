@@ -144,7 +144,12 @@ Bedeutung, the English and the example. Any tab can use a Bedeutung column the s
   person (e.g. *Perfekt · wir*); you say the form, tap, and check it against the table. Drill cards have
   their own spaced-repetition schedule per tense.
 - Nouns are coloured by gender: der blue, die red, das green.
-- **Listen** plays a deck aloud inside the app.
+- **Listen** plays a deck like a podcast. On iPhone it keeps going with the screen off, and the lock screen, headphones
+  and car controls work (play/pause, next = skip, previous = hear again).
+  - *Audio only* lets the screen turn off; *Show words* keeps it on and shows each language as it is spoken.
+  - The slider sets the speed. **Options** has the direction, the order (due first, list order, shuffled) and the pause.
+  - *Know it* / *Don't know* rate the word for spaced repetition; a word you don't know comes round again a few words later.
+    *Skipping means* decides what the skip button counts as (default: I know it). Words that just play through aren't rated.
 - To share progress between devices: Settings → *Choose a folder…* → pick the same iCloud Drive folder on each.
 
 ## Audio review tracks
