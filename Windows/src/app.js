@@ -641,12 +641,14 @@ function renderListen(o) {
 
 function renderListenOptions() {
   const p = player;
+  const pause = (label, key, max) => `<div class="form-row col"><div class="row"><span class="lbl" style="flex:1;font-size:inherit;color:inherit">${label}</span><span class="muted lgap">${p[key].toFixed(1)} s</span></div>
+    <input type="range" data-pause="${key}" min="0.4" max="${max}" step="0.1" value="${p[key]}" aria-label="${label}"></div>`;
   const sel = (id, list, value) => `<select class="text" id="${id}">${list.map((x) => `<option value="${x.id}" ${x.id === value ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`;
   const body = `<div class="form-box">
       <div class="form-row"><span class="lbl">Direction</span>${sel('loMode', KK.LISTEN_MODES, p.mode)}</div>
       <div class="form-row"><span class="lbl">Order</span>${sel('loOrder', KK.LISTEN_ORDERS, p.orderBy)}</div>
-      <div class="form-row"><span class="lbl">Pause</span><input type="range" id="loGap" style="flex:2" min="0.5" max="8" step="0.25" value="${p.pauseLength}"><span class="lgap" style="white-space:nowrap;width:52px;text-align:right">${p.pauseLength.toFixed(2)} s</span></div></div>
-    <div class="form-foot">${p.mode === 'deEn' ? 'German twice, then the English. The pause comes before the next word.' : 'English, then a pause for you to say the German, then the German.'}</div>
+      ${p.mode === 'deEn' ? pause('Between the two German readings', 'repeatGap', 4) + pause('After the English, before the next word', p.pauseKey, 8) : pause('Time to say the German', p.pauseKey, 8)}</div>
+    <div class="form-foot">${p.mode === 'deEn' ? 'German twice, then the English.' : 'English, then a pause for you to say the German, then the German.'}</div>
     <div class="form-box"><div class="form-row"><span class="lbl">Skipping means</span>${sel('loSkip', KK.LISTEN_SKIPS, p.skipMeans)}</div></div>
     <div class="form-foot">Applies to the skip button here and to the media keys on your keyboard and headphones. It updates when the word is due next. Words that simply play through are not rated.</div>`;
   return `<div class="sheet narrow">${head('Listening options', '', '<button class="btn" data-close>Done</button>')}<div class="sheet-body">${body}</div></div>`;
@@ -770,10 +772,11 @@ document.addEventListener('input', (e) => {
     const b = $('editSave'); if (b) b.disabled = !(o.f.german.trim() && o.f.english.trim());
   } else if (t.id === 'retention') { store.settings.retention = +t.value; api.storeSet('retention', +t.value); t.previousElementSibling.innerHTML = `Target recall: <b>${Math.round(+t.value * 100)}%</b>`; }
   else if (t.id === 'lSpeed') { player.speed = +t.value; t.parentNode.querySelector('.lspeed').textContent = player.speed.toFixed(2) + '×'; }
-  else if (t.id === 'loGap') { player[player.pauseKey] = +t.value; t.nextElementSibling.textContent = player.pauseLength.toFixed(2) + ' s'; }
+  else if (t.dataset.pause) { player[t.dataset.pause] = +t.value; t.parentNode.querySelector('.lgap').textContent = (+t.value).toFixed(1) + ' s'; }
 });
 document.addEventListener('change', (e) => {
   const t = e.target, o = topOverlay();
+  if (t.dataset.pause) { player.setOption(t.dataset.pause, +t.value); return; }
   switch (t.id) {
     case 'sheetLink': store.set('sheetLink', t.value.trim()); break;
     case 'lookupLink': store.set('lookupSheetLink', t.value.trim()); break;
@@ -789,7 +792,6 @@ document.addEventListener('change', (e) => {
     }
     case 'ed-type': o.f.type = t.value; render(); break;
     case 'lSpeed': player.setOption('speed', +t.value); break;
-    case 'loGap': player.setOption('pauseLength', +t.value); break;
     case 'loMode': player.setOption('mode', t.value); break;
     case 'loOrder': player.setOption('orderBy', t.value); break;
     case 'loSkip': player.setOption('skipMeans', t.value); break;

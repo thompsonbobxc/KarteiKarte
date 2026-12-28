@@ -3,13 +3,13 @@
 The Windows app is a port of the Mac app's Swift code. This file records which Mac commit it matches and where each
 feature lives, so later Mac changes can be ported.
 
-**Matches Mac commit:** `7dcd1ca` (Listen: halve the pause before the next German word in audio-only mode, Mac 1.1.1), 2026-12-28
+**Matches Mac commit:** `4696e34` (Listen: shorter pause after the English in both screen modes, separate repeat pause, Mac 1.1.2), 2026-12-28
 **Windows version:** 1.0.0
 
 To see what has changed on the Mac since then:
 
 ```bash
-git log --oneline 7dcd1ca..HEAD -- Sources
+git log --oneline 4696e34..HEAD -- Sources
 ```
 
 Port those commits, update the commit above, bump the Windows patch version and release
@@ -43,7 +43,7 @@ Port those commits, update the commit above, bump the Windows patch version and 
 | Edit card form with every field labelled | `App/CardDetailView.swift` (`EditCardView`) | `src/app.js` (`renderEdit`) |
 | Settings: Google account, sheet link, Sync now, import .xlsx, WortBar sheet link, cards per session, new per day, target recall, read aloud, four buttons, directions, sync folder, version, updates | `App/SettingsView.swift` | `src/app.js` (`renderSettings`) |
 | Listen like a podcast (7ba8fce): DE→EN / EN→DE, order (due first, list, shuffled), pause, speed 0.6–1.4×, starts over with a fresh order at the end | `App/ListenView.swift` (`ListenPlayer`) | `src/core.js` (`ListenPlayer`) |
-| Listen pause (7dcd1ca): Audio only + German → English waits `nextGap` (saved as listenNextGap, half of the pause by default) before the next word; Show words and English → German keep the pause; the Options slider (0.5–8 s, step 0.25) edits whichever applies | `App/ListenView.swift` (`nextGap`, `pauseLength`) | `src/core.js` (`ListenPlayer.pauseLength`), `src/app.js` (`renderListenOptions`) |
+| Listen pauses (7dcd1ca, 4696e34): German → English (both screen modes) waits `repeatGap` (listenRepeatGap, 1.2 s) between the two German readings and `nextGap` (listenNextGap, half of the pause by default) after the English; English → German keeps `gap` (listenGap) as time to say the German. Options has labelled sliders with a 0.1 s step (0.4–4 s, 0.4–8 s) | `App/ListenView.swift` (`repeatGap`, `nextGap`, `pauseLength`, `pause(_:_:_:)`) | `src/core.js` (`ListenPlayer.pauseLength`), `src/app.js` (`renderListenOptions`) |
 | Listen ratings: Know it (→) / Don't know (←), skip means I know it / I don't know it / nothing, Again comes back 6 words later, words that play through are not rated | `App/ListenView.swift` (`rate`, `skip`) | `src/core.js` (`ListenPlayer.rate`) |
 | Listen screen: Audio only / Show words (large text, each language revealed and highlighted as it is spoken), Listening options sheet | `App/ListenView.swift` (`ListenView`) | `src/app.js` (`renderListen`, `renderListenOptions`) |
 | Lock screen, headphone and car controls (next = skip, previous = hear again or the word before) | `App/ListenView.swift` (`MPRemoteCommandCenter`, now playing) | `src/app.js` (Media Session API with a silent track, so the keyboard's and headphones' media keys and the Windows media flyout work) |

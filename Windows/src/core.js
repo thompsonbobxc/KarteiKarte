@@ -834,8 +834,9 @@
       this.skipMeans = get('listenSkip', 'knew', (v) => LISTEN_SKIPS.some((m) => m.id === v));
       this.speed = get('listenSpeed', 1, isNum);
       this.gap = get('listenGap', 3, isNum);
-      // Audio only, German → English: the pause between the English and the next German word (half as long by default).
+      // German → English: the pause between the English and the next German word, and between the two German readings.
       this.nextGap = get('listenNextGap', this.gap / 2, isNum);
+      this.repeatGap = get('listenRepeatGap', 1.2, isNum);
       this.keepScreenOn = get('listenScreenOn', false, (v) => typeof v === 'boolean');
       this.items = []; this.index = 0; this.playing = false;
       this.answerShown = false;     // the second language has been reached
@@ -846,8 +847,8 @@
     }
 
     get current() { return this.items[this.index] || null; }
-    /** The pause that applies to the current mode; this is what the slider in Options changes. */
-    get pauseKey() { return this.mode === 'deEn' && !this.keepScreenOn ? 'nextGap' : 'gap'; }
+    /** The pause that applies to the current direction; this is what the slider in Options changes. */
+    get pauseKey() { return this.mode === 'deEn' ? 'nextGap' : 'gap'; }
     get pauseLength() { return this[this.pauseKey]; }
     get direction() { return LISTEN_MODES.find((m) => m.id === this.mode).direction; }
     changed() { this.onChange(this); }
@@ -855,7 +856,7 @@
     /** Changes an option and remembers it; direction and order rebuild the list. */
     setOption(key, value) {
       if (key === 'pauseLength') key = this.pauseKey;
-      const pref = { mode: 'listenMode', orderBy: 'listenOrder', skipMeans: 'listenSkip', speed: 'listenSpeed', gap: 'listenGap', nextGap: 'listenNextGap', keepScreenOn: 'listenScreenOn' }[key];
+      const pref = { mode: 'listenMode', orderBy: 'listenOrder', skipMeans: 'listenSkip', speed: 'listenSpeed', gap: 'listenGap', nextGap: 'listenNextGap', repeatGap: 'listenRepeatGap', keepScreenOn: 'listenScreenOn' }[key];
       if (!pref) return;
       const old = this[key];
       this[key] = value;
@@ -973,7 +974,7 @@
       const answer = () => { if (!live()) return false; this.answerShown = true; this.changed(); return true; };
       await rest(0.15);
       if (this.mode === 'deEn') {
-        await say(item.german, true); await rest(1.2);
+        await say(item.german, true); await rest(this.repeatGap);
         await say(item.german, true); await rest(0.8);
         if (!answer()) return;
         await say(item.english, false); await rest(this.pauseLength);

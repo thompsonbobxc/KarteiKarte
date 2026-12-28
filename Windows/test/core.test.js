@@ -310,7 +310,7 @@ function fakeIO(opts = {}) {
   const lio = listenIO();
   let changes = 0;
   const lp = new KK.ListenPlayer(lio, () => changes++);
-  ok('listen defaults', lp.mode === 'deEn' && lp.orderBy === 'due' && lp.skipMeans === 'knew' && lp.speed === 1 && lp.gap === 3 && lp.nextGap === 1.5 && lp.pauseLength === 1.5 && lp.keepScreenOn === false);
+  ok('listen defaults', lp.mode === 'deEn' && lp.orderBy === 'due' && lp.skipMeans === 'knew' && lp.speed === 1 && lp.gap === 3 && lp.nextGap === 1.5 && lp.repeatGap === 1.2 && lp.pauseLength === 1.5 && lp.keepScreenOn === false);
   // Due first: overdue (oldest first), then new words in list order, then words not due yet (soonest first).
   const review = (due) => Object.assign(KK.newCard(), { phase: 'review', stability: 5, difficulty: 5, due, lastReview: t - 86400000, reps: 2 });
   sL.progress.cards[KK.cardKey(KK.cardID(sL.items(deckL)[4].id, 'de2en'))] = review(t - 3600000);
@@ -365,18 +365,17 @@ function fakeIO(opts = {}) {
   lp.skip(); await flush();
   ok('listen skip = missed → Again', lp.items.length === 8 && /not known/.test(lp.lastRated));
 
-  // Audio only, German → English: the pause before the next German word is nextGap (half of gap by default);
-  // Show words and English → German keep gap. The Options slider (pauseLength) edits whichever applies.
+  // German → English (Audio only and Show words): repeatGap between the two German readings (1.2 s), then
+  // nextGap after the English (half of gap by default). English → German keeps gap. pauseLength follows the direction.
   lio.slept.length = 0; lp.back(); await flush(); await lio.finish(); await lio.finish(); await lio.finish();
-  ok('listen audio-only deEn pause = nextGap', eq(lio.slept.slice(0, 4), [150, 1200, 800, 1500]), lio.slept);
+  ok('listen audio-only deEn pauses', eq(lio.slept.slice(0, 4), [150, 1200, 800, 1500]), lio.slept);
   lp.setOption('keepScreenOn', true);
-  ok('listen show words pause = gap', lp.pauseLength === 3 && lp.pauseKey === 'gap');
-  lp.setOption('pauseLength', 4.5);
-  ok('listen slider edits gap in show words', lp.gap === 4.5 && lp.nextGap === 1.5 && lio.saved.listenGap === 4.5);
-  lp.setOption('keepScreenOn', false);
-  lp.setOption('pauseLength', 0.75);
-  ok('listen slider edits nextGap in audio only', lp.nextGap === 0.75 && lp.gap === 4.5 && lio.saved.listenNextGap === 0.75);
-  lp.setOption('gap', 3); lp.setOption('nextGap', 1.5);
+  lp.setOption('repeatGap', 2);
+  lio.slept.length = 0; lp.back(); await flush(); await lio.finish(); await lio.finish(); await lio.finish();
+  ok('listen show-words deEn pauses', eq(lio.slept.slice(0, 4), [150, 2000, 800, 1500]) && lp.pauseKey === 'nextGap' && lio.saved.listenRepeatGap === 2, lio.slept);
+  lp.setOption('pauseLength', 0.7);
+  ok('listen slider edits nextGap for German → English', lp.nextGap === 0.7 && lp.gap === 3 && lio.saved.listenNextGap === 0.7);
+  lp.setOption('keepScreenOn', false); lp.setOption('repeatGap', 1.2); lp.setOption('nextGap', 1.5);
 
   // Pause cancels everything in flight.
   lp.pause(); const before = lio.spoken.length;
@@ -392,6 +391,9 @@ function fakeIO(opts = {}) {
   await lio.finish();
   ok('listen enDe then German', lio.spoken.length === 2 && lio.spoken[1][1] === true && lp.answerShown);
   ok('listen enDe pause = gap', lio.slept[lio.slept.length - 1] === 3000 && lp.pauseLength === 3, lio.slept.slice(-2));
+  lp.setOption('pauseLength', 4.5);
+  ok('listen slider edits gap for English → German', lp.gap === 4.5 && lp.nextGap === 1.5 && lio.saved.listenGap === 4.5);
+  lp.setOption('gap', 3);
   lp.rate(3); await flush();
   ok('listen rates the listening direction', sL.state(KK.cardID(lp.items[0].id, 'en2de')).reps >= 1);
 
