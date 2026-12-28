@@ -33,6 +33,13 @@ final class ListenPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegat
     @Published var skipMeans: Skip { didSet { defaults.set(skipMeans.rawValue, forKey: "listenSkip") } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "listenSpeed") } }
     @Published var gap: Double { didSet { defaults.set(gap, forKey: "listenGap") } }
+    /// Audio only, German → English: the pause between the English and the next German word (half as long by default).
+    @Published var nextGap: Double { didSet { defaults.set(nextGap, forKey: "listenNextGap") } }
+    /// The pause that applies to the current mode; this is what the slider in Options changes.
+    var pauseLength: Double {
+        get { mode == .deEn && !keepScreenOn ? nextGap : gap }
+        set { if mode == .deEn && !keepScreenOn { nextGap = newValue } else { gap = newValue } }
+    }
     @Published var keepScreenOn: Bool { didSet { defaults.set(keepScreenOn, forKey: "listenScreenOn"); updateScreen() } }
 
     @Published private(set) var items: [VocabItem] = []
@@ -58,7 +65,9 @@ final class ListenPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegat
         orderBy = Order(rawValue: d.string(forKey: "listenOrder") ?? "") ?? .due
         skipMeans = Skip(rawValue: d.string(forKey: "listenSkip") ?? "") ?? .knew
         speed = d.object(forKey: "listenSpeed") as? Double ?? 1
-        gap = d.object(forKey: "listenGap") as? Double ?? 3
+        let g = d.object(forKey: "listenGap") as? Double ?? 3
+        gap = g
+        nextGap = d.object(forKey: "listenNextGap") as? Double ?? g / 2
         keepScreenOn = d.bool(forKey: "listenScreenOn")
         super.init()
         synth.delegate = self
@@ -197,7 +206,7 @@ final class ListenPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegat
             await say(item.german, german: true); await rest(0.8)
             guard !Task.isCancelled else { return }
             answerShown = true; updateNowPlaying()
-            await say(item.english, german: false); await rest(gap)
+            await say(item.english, german: false); await rest(pauseLength)
         case .enDe:
             await say(item.english, german: false); await rest(gap)
             guard !Task.isCancelled else { return }
@@ -449,8 +458,8 @@ struct ListenView: View {
                     Picker("Order", selection: $player.orderBy) { ForEach(ListenPlayer.Order.allCases) { Text($0.rawValue).tag($0) } }
                     HStack {
                         Text("Pause")
-                        Slider(value: $player.gap, in: 1...8, step: 0.5)
-                        Text("\(player.gap, specifier: "%.1f") s").monospacedDigit()
+                        Slider(value: $player.pauseLength, in: 0.5...8, step: 0.25)
+                        Text("\(player.pauseLength, specifier: "%.2f") s").monospacedDigit()
                     }
                 } footer: {
                     Text(player.mode == .deEn ? "German twice, then the English. The pause comes before the next word."
