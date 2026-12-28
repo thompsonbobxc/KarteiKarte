@@ -33,12 +33,14 @@ final class ListenPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegat
     @Published var skipMeans: Skip { didSet { defaults.set(skipMeans.rawValue, forKey: "listenSkip") } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "listenSpeed") } }
     @Published var gap: Double { didSet { defaults.set(gap, forKey: "listenGap") } }
-    /// Audio only, German → English: the pause between the English and the next German word (half as long by default).
+    /// German → English: the pause between the English and the next German word.
     @Published var nextGap: Double { didSet { defaults.set(nextGap, forKey: "listenNextGap") } }
-    /// The pause that applies to the current mode; this is what the slider in Options changes.
+    /// German → English: the pause between the two readings of the German word.
+    @Published var repeatGap: Double { didSet { defaults.set(repeatGap, forKey: "listenRepeatGap") } }
+    /// The pause that applies to the current direction; this is what the slider in Options changes.
     var pauseLength: Double {
-        get { mode == .deEn && !keepScreenOn ? nextGap : gap }
-        set { if mode == .deEn && !keepScreenOn { nextGap = newValue } else { gap = newValue } }
+        get { mode == .deEn ? nextGap : gap }
+        set { if mode == .deEn { nextGap = newValue } else { gap = newValue } }
     }
     @Published var keepScreenOn: Bool { didSet { defaults.set(keepScreenOn, forKey: "listenScreenOn"); updateScreen() } }
 
@@ -68,6 +70,7 @@ final class ListenPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegat
         let g = d.object(forKey: "listenGap") as? Double ?? 3
         gap = g
         nextGap = d.object(forKey: "listenNextGap") as? Double ?? g / 2
+        repeatGap = d.object(forKey: "listenRepeatGap") as? Double ?? 1.2
         keepScreenOn = d.bool(forKey: "listenScreenOn")
         super.init()
         synth.delegate = self
@@ -202,7 +205,7 @@ final class ListenPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegat
         await rest(0.15)
         switch mode {
         case .deEn:
-            await say(item.german, german: true); await rest(1.2)
+            await say(item.german, german: true); await rest(repeatGap)
             await say(item.german, german: true); await rest(0.8)
             guard !Task.isCancelled else { return }
             answerShown = true; updateNowPlaying()
@@ -450,19 +453,27 @@ struct ListenView: View {
         }
     }
 
+    private func pause(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack { Text(label); Spacer(); Text("\(value.wrappedValue, specifier: "%.1f") s").monospacedDigit().foregroundStyle(.secondary) }
+            Slider(value: value, in: range, step: 0.1).labelsHidden().accessibilityLabel(label)
+        }
+    }
+
     private var options: some View {
         NavigationStack {
             Form {
                 Section {
                     Picker("Direction", selection: $player.mode) { ForEach(ListenPlayer.Mode.allCases) { Text($0.rawValue).tag($0) } }
                     Picker("Order", selection: $player.orderBy) { ForEach(ListenPlayer.Order.allCases) { Text($0.rawValue).tag($0) } }
-                    HStack {
-                        Text("Pause")
-                        Slider(value: $player.pauseLength, in: 0.5...8, step: 0.25)
-                        Text("\(player.pauseLength, specifier: "%.2f") s").monospacedDigit()
+                    if player.mode == .deEn {
+                        pause("Between the two German readings", $player.repeatGap, 0.4...4)
+                        pause("After the English, before the next word", $player.pauseLength, 0.4...8)
+                    } else {
+                        pause("Time to say the German", $player.pauseLength, 0.4...8)
                     }
                 } footer: {
-                    Text(player.mode == .deEn ? "German twice, then the English. The pause comes before the next word."
+                    Text(player.mode == .deEn ? "German twice, then the English."
                                               : "English, then a pause for you to say the German, then the German.")
                 }
                 Section {
