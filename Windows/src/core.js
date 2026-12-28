@@ -834,6 +834,8 @@
       this.skipMeans = get('listenSkip', 'knew', (v) => LISTEN_SKIPS.some((m) => m.id === v));
       this.speed = get('listenSpeed', 1, isNum);
       this.gap = get('listenGap', 3, isNum);
+      // Audio only, German → English: the pause between the English and the next German word (half as long by default).
+      this.nextGap = get('listenNextGap', this.gap / 2, isNum);
       this.keepScreenOn = get('listenScreenOn', false, (v) => typeof v === 'boolean');
       this.items = []; this.index = 0; this.playing = false;
       this.answerShown = false;     // the second language has been reached
@@ -844,12 +846,16 @@
     }
 
     get current() { return this.items[this.index] || null; }
+    /** The pause that applies to the current mode; this is what the slider in Options changes. */
+    get pauseKey() { return this.mode === 'deEn' && !this.keepScreenOn ? 'nextGap' : 'gap'; }
+    get pauseLength() { return this[this.pauseKey]; }
     get direction() { return LISTEN_MODES.find((m) => m.id === this.mode).direction; }
     changed() { this.onChange(this); }
 
     /** Changes an option and remembers it; direction and order rebuild the list. */
     setOption(key, value) {
-      const pref = { mode: 'listenMode', orderBy: 'listenOrder', skipMeans: 'listenSkip', speed: 'listenSpeed', gap: 'listenGap', keepScreenOn: 'listenScreenOn' }[key];
+      if (key === 'pauseLength') key = this.pauseKey;
+      const pref = { mode: 'listenMode', orderBy: 'listenOrder', skipMeans: 'listenSkip', speed: 'listenSpeed', gap: 'listenGap', nextGap: 'listenNextGap', keepScreenOn: 'listenScreenOn' }[key];
       if (!pref) return;
       const old = this[key];
       this[key] = value;
@@ -970,7 +976,7 @@
         await say(item.german, true); await rest(1.2);
         await say(item.german, true); await rest(0.8);
         if (!answer()) return;
-        await say(item.english, false); await rest(this.gap);
+        await say(item.english, false); await rest(this.pauseLength);
       } else {
         await say(item.english, false); await rest(this.gap);
         if (!answer()) return;

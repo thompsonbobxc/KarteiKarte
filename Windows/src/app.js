@@ -645,7 +645,7 @@ function renderListenOptions() {
   const body = `<div class="form-box">
       <div class="form-row"><span class="lbl">Direction</span>${sel('loMode', KK.LISTEN_MODES, p.mode)}</div>
       <div class="form-row"><span class="lbl">Order</span>${sel('loOrder', KK.LISTEN_ORDERS, p.orderBy)}</div>
-      <div class="form-row"><span class="lbl">Pause</span><input type="range" id="loGap" style="flex:2" min="1" max="8" step="0.5" value="${p.gap}"><span class="lgap" style="white-space:nowrap;width:44px;text-align:right">${p.gap.toFixed(1)} s</span></div></div>
+      <div class="form-row"><span class="lbl">Pause</span><input type="range" id="loGap" style="flex:2" min="0.5" max="8" step="0.25" value="${p.pauseLength}"><span class="lgap" style="white-space:nowrap;width:52px;text-align:right">${p.pauseLength.toFixed(2)} s</span></div></div>
     <div class="form-foot">${p.mode === 'deEn' ? 'German twice, then the English. The pause comes before the next word.' : 'English, then a pause for you to say the German, then the German.'}</div>
     <div class="form-box"><div class="form-row"><span class="lbl">Skipping means</span>${sel('loSkip', KK.LISTEN_SKIPS, p.skipMeans)}</div></div>
     <div class="form-foot">Applies to the skip button here and to the media keys on your keyboard and headphones. It updates when the word is due next. Words that simply play through are not rated.</div>`;
@@ -770,7 +770,7 @@ document.addEventListener('input', (e) => {
     const b = $('editSave'); if (b) b.disabled = !(o.f.german.trim() && o.f.english.trim());
   } else if (t.id === 'retention') { store.settings.retention = +t.value; api.storeSet('retention', +t.value); t.previousElementSibling.innerHTML = `Target recall: <b>${Math.round(+t.value * 100)}%</b>`; }
   else if (t.id === 'lSpeed') { player.speed = +t.value; t.parentNode.querySelector('.lspeed').textContent = player.speed.toFixed(2) + '×'; }
-  else if (t.id === 'loGap') { player.gap = +t.value; t.nextElementSibling.textContent = player.gap.toFixed(1) + ' s'; }
+  else if (t.id === 'loGap') { player[player.pauseKey] = +t.value; t.nextElementSibling.textContent = player.pauseLength.toFixed(2) + ' s'; }
 });
 document.addEventListener('change', (e) => {
   const t = e.target, o = topOverlay();
@@ -789,7 +789,7 @@ document.addEventListener('change', (e) => {
     }
     case 'ed-type': o.f.type = t.value; render(); break;
     case 'lSpeed': player.setOption('speed', +t.value); break;
-    case 'loGap': player.setOption('gap', +t.value); break;
+    case 'loGap': player.setOption('pauseLength', +t.value); break;
     case 'loMode': player.setOption('mode', t.value); break;
     case 'loOrder': player.setOption('orderBy', t.value); break;
     case 'loSkip': player.setOption('skipMeans', t.value); break;

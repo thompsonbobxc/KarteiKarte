@@ -297,7 +297,8 @@ function fakeIO(opts = {}) {
       watchdog: [], rnd: 0.3 };
     lio.speak = (text, german, rate) => new Promise((res) => { lio.spoken.push([text, german, rate]); lio.pending.push(res); });
     lio.stopSpeech = () => { lio.stops++; const p = lio.pending; lio.pending = []; p.forEach((r) => r()); };
-    lio.sleep = (ms) => (ms === 25000 ? new Promise((res) => lio.watchdog.push(res)) : Promise.resolve());
+    lio.slept = [];
+    lio.sleep = (ms) => (ms === 25000 ? new Promise((res) => lio.watchdog.push(res)) : (lio.slept.push(ms), Promise.resolve()));
     lio.random = () => lio.rnd;
     lio.finish = async () => { await flush(); const r = lio.pending.shift(); if (r) r(); await flush(); };
     return lio;
@@ -309,7 +310,7 @@ function fakeIO(opts = {}) {
   const lio = listenIO();
   let changes = 0;
   const lp = new KK.ListenPlayer(lio, () => changes++);
-  ok('listen defaults', lp.mode === 'deEn' && lp.orderBy === 'due' && lp.skipMeans === 'knew' && lp.speed === 1 && lp.gap === 3 && lp.keepScreenOn === false);
+  ok('listen defaults', lp.mode === 'deEn' && lp.orderBy === 'due' && lp.skipMeans === 'knew' && lp.speed === 1 && lp.gap === 3 && lp.nextGap === 1.5 && lp.pauseLength === 1.5 && lp.keepScreenOn === false);
   // Due first: overdue (oldest first), then new words in list order, then words not due yet (soonest first).
   const review = (due) => Object.assign(KK.newCard(), { phase: 'review', stability: 5, difficulty: 5, due, lastReview: t - 86400000, reps: 2 });
   sL.progress.cards[KK.cardKey(KK.cardID(sL.items(deckL)[4].id, 'de2en'))] = review(t - 3600000);
@@ -364,6 +365,19 @@ function fakeIO(opts = {}) {
   lp.skip(); await flush();
   ok('listen skip = missed → Again', lp.items.length === 8 && /not known/.test(lp.lastRated));
 
+  // Audio only, German → English: the pause before the next German word is nextGap (half of gap by default);
+  // Show words and English → German keep gap. The Options slider (pauseLength) edits whichever applies.
+  lio.slept.length = 0; lp.back(); await flush(); await lio.finish(); await lio.finish(); await lio.finish();
+  ok('listen audio-only deEn pause = nextGap', eq(lio.slept.slice(0, 4), [150, 1200, 800, 1500]), lio.slept);
+  lp.setOption('keepScreenOn', true);
+  ok('listen show words pause = gap', lp.pauseLength === 3 && lp.pauseKey === 'gap');
+  lp.setOption('pauseLength', 4.5);
+  ok('listen slider edits gap in show words', lp.gap === 4.5 && lp.nextGap === 1.5 && lio.saved.listenGap === 4.5);
+  lp.setOption('keepScreenOn', false);
+  lp.setOption('pauseLength', 0.75);
+  ok('listen slider edits nextGap in audio only', lp.nextGap === 0.75 && lp.gap === 4.5 && lio.saved.listenNextGap === 0.75);
+  lp.setOption('gap', 3); lp.setOption('nextGap', 1.5);
+
   // Pause cancels everything in flight.
   lp.pause(); const before = lio.spoken.length;
   await lio.finish(); await lio.finish();
@@ -377,6 +391,7 @@ function fakeIO(opts = {}) {
   ok('listen enDe English first', lio.spoken.length === 1 && lio.spoken[0][1] === false && !lp.answerShown);
   await lio.finish();
   ok('listen enDe then German', lio.spoken.length === 2 && lio.spoken[1][1] === true && lp.answerShown);
+  ok('listen enDe pause = gap', lio.slept[lio.slept.length - 1] === 3000 && lp.pauseLength === 3, lio.slept.slice(-2));
   lp.rate(3); await flush();
   ok('listen rates the listening direction', sL.state(KK.cardID(lp.items[0].id, 'en2de')).reps >= 1);
 
@@ -399,7 +414,8 @@ function fakeIO(opts = {}) {
   // Speed, pause and screen are remembered; a new player picks them up.
   lp.setOption('speed', 1.4); lp.setOption('gap', 5); lp.setOption('keepScreenOn', true);
   const lp2 = new KK.ListenPlayer(listenIO(lio.saved));
-  ok('listen remembers options', lp2.speed === 1.4 && lp2.gap === 5 && lp2.keepScreenOn === true && lp2.mode === 'enDe' && lp2.orderBy === 'shuffled');
+  ok('listen remembers options', lp2.speed === 1.4 && lp2.gap === 5 && lp2.nextGap === 1.5 && lp2.keepScreenOn === true && lp2.mode === 'enDe' && lp2.orderBy === 'shuffled');
+  ok('listen nextGap defaults to half a saved gap', new KK.ListenPlayer(listenIO({ listenGap: 5 })).nextGap === 2.5);
   ok('listen ignores bad prefs', new KK.ListenPlayer(listenIO({ listenMode: 'x', listenSpeed: 'fast' })).mode === 'deEn');
   ok('listen speech rate', Math.abs(KK.listenSpeechRate(0.6) - 0.54) < 1e-9 && Math.abs(KK.listenSpeechRate(1.4) - 1.26) < 1e-9 && KK.listenSpeechRate(1) === 0.9);
   lio.spoken.length = 0; lp.play(); await flush();
