@@ -3,13 +3,13 @@
 The Windows app is a port of the Mac app's Swift code. This file records which Mac commit it matches and where each
 feature lives, so later Mac changes can be ported.
 
-**Matches Mac commit:** `24a9d2c` (Keep the prefix of separable verbs in every tense, Mac 1.0.1), 2026-12-26
+**Matches Mac commit:** `7ba8fce` (Listen like a podcast, Mac 1.1.0), 2026-12-28
 **Windows version:** 1.0.0
 
 To see what has changed on the Mac since then:
 
 ```bash
-git log --oneline 24a9d2c..HEAD -- Sources
+git log --oneline 7ba8fce..HEAD -- Sources
 ```
 
 Port those commits, update the commit above, bump the Windows patch version and release
@@ -42,7 +42,11 @@ Port those commits, update the commit above, bump the Windows patch version and 
 | Card detail (front, back, review state) with ⋯ → Edit…, Open in Google Sheets, Reset | `App/CardDetailView.swift` | `src/app.js` (`renderDetail`) |
 | Edit card form with every field labelled | `App/CardDetailView.swift` (`EditCardView`) | `src/app.js` (`renderEdit`) |
 | Settings: Google account, sheet link, Sync now, import .xlsx, WortBar sheet link, cards per session, new per day, target recall, read aloud, four buttons, directions, sync folder, version, updates | `App/SettingsView.swift` | `src/app.js` (`renderSettings`) |
-| Listen mode (DE→EN and EN→DE, pause, shuffle, Space) | `App/ListenView.swift` | `src/app.js` (Listen) |
+| Listen like a podcast (7ba8fce): DE→EN / EN→DE, order (due first, list, shuffled), pause, speed 0.6–1.4×, starts over with a fresh order at the end | `App/ListenView.swift` (`ListenPlayer`) | `src/core.js` (`ListenPlayer`) |
+| Listen ratings: Know it (→) / Don't know (←), skip means I know it / I don't know it / nothing, Again comes back 6 words later, words that play through are not rated | `App/ListenView.swift` (`rate`, `skip`) | `src/core.js` (`ListenPlayer.rate`) |
+| Listen screen: Audio only / Show words (large text, each language revealed and highlighted as it is spoken), Listening options sheet | `App/ListenView.swift` (`ListenView`) | `src/app.js` (`renderListen`, `renderListenOptions`) |
+| Lock screen, headphone and car controls (next = skip, previous = hear again or the word before) | `App/ListenView.swift` (`MPRemoteCommandCenter`, now playing) | `src/app.js` (Media Session API with a silent track, so the keyboard's and headphones' media keys and the Windows media flyout work) |
+| Screen-off playback / keep screen on in Show words | `App/ListenView.swift` (background audio, `isIdleTimerDisabled`) | `main.js` (`powerSaveBlocker`: display kept on in Show words, app kept running while Audio only plays) |
 | Text-to-speech with the best German and English voices, cleaned-up text | `App/Speech.swift` | `src/app.js` (`Speaker`, Windows voices), `src/core.js` (`speakable`) |
 | Sign in with Google (PKCE; the Mac uses an iOS client, Windows a Desktop client with a loopback redirect) | `App/GoogleAuth.swift` | `main.js` (Sign in with Google) |
 | Version shown as "KarteiKarte for … x.y.z", update check (Mac: `mac-v*`, Windows: `win-v*`, installed in one click after a checksum check) | `App/AppInfo.swift` | `main.js` (updates), `src/app.js` (sidebar button, About) |
@@ -52,7 +56,8 @@ Not ported because Windows doesn't need them: the sandbox data migration (`AppIn
 
 ## Checks
 
-- `node test/core.test.js`: the Mac's CoreTest cases plus the Store with a fake Google Sheets.
+- `node test/core.test.js`: the Mac's CoreTest cases plus the Store with a fake Google Sheets and the Listen player
+  with a fake voice (order, what is spoken when, ratings, Again reinsertion, starting over, options).
 - `node test/parity.test.js` (Mac only): builds the Mac's `Sources/Core` with `test/swift/main.swift` and compares
   import, every verb table in your library (rule-based and Wiktionary-refined), Wiktionary parsing, FSRS and the
   progress.json round trip with the JavaScript port.

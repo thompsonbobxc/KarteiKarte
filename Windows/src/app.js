@@ -93,8 +93,8 @@ const topOverlay = () => ui.overlays[ui.overlays.length - 1] || null;
 function openOverlay(o) { ui.menu = null; ui.overlays.push(o); render(); }
 function closeOverlay() {
   const o = ui.overlays.pop();
-  if (o && (o.type === 'study' || o.type === 'listen')) Speaker.stop();
-  if (o && o.type === 'listen') o.playing = false;
+  if (o && o.type === 'study') Speaker.stop();
+  if (o && o.type === 'listen') player.close();
   render();
 }
 function confirmDialog(title, message, action, label) { openOverlay({ type: 'confirm', title, message, action, label }); }
@@ -248,6 +248,7 @@ function renderOverlay(o, top) {
     case 'tenses': return renderTenses(o);
     case 'settings': return renderSettings(o);
     case 'listen': return renderListen(o);
+    case 'listenOptions': return renderListenOptions();
     case 'confirm': return `<div class="sheet narrow"><div class="confirm"><h3>${esc(o.title)}</h3><div class="muted">${esc(o.message)}</div>
       <div class="btns"><button class="btn" data-close>Cancel</button><button class="btn primary" id="confirmGo">${esc(o.label)}</button></div></div></div>`;
     default: return '';
@@ -558,43 +559,97 @@ function renderSettings(o) {
   return `<div class="sheet narrow tall">${head('Settings', '', '<button class="btn" data-close>Done</button>')}<div class="sheet-body" data-keep-scroll="settings">${body}</div></div>`;
 }
 
-// ───────────── Listen (ListenView) ─────────────
+// ───────────── Listen (ListenView + ListenPlayer; the logic is KK.ListenPlayer) ─────────────
 
-function startListen(deck) { openOverlay({ type: 'listen', deck, mode: 'deEn', index: 0, playing: false, shuffled: false, gap: 3, order: store.items(deck) }); }
-function listenSegments(o, item) {
-  return o.mode === 'deEn'
-    ? [{ text: item.german, german: true, pauseAfter: 1.2 }, { text: item.german, german: true, pauseAfter: 0.8 }, { text: item.english, german: false, pauseAfter: o.gap }]
-    : [{ text: item.english, german: false, pauseAfter: o.gap }, { text: item.german, german: true, pauseAfter: 1.5 }];
+let listenUtterance = null;   // kept alive so Chromium still reports its end
+const player = new KK.ListenPlayer({
+  speak: (text, german, rate) => new Promise((res) => {
+    const u = new SpeechSynthesisUtterance(text);
+    const v = german ? Speaker.german : Speaker.english;
+    if (v) u.voice = v;
+    u.lang = german ? 'de-DE' : 'en-GB';
+    u.rate = rate;
+    u.onend = () => res(); u.onerror = () => res();
+    listenUtterance = u;
+    speechSynthesis.speak(u);
+  }),
+  stopSpeech: () => { listenUtterance = null; speechSynthesis.cancel(); },
+  sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+  prefs: { get: (k) => api.storeGet(k), set: (k, v) => api.storeSet(k, v) },
+  random: Math.random,
+}, listenChanged);
+
+// A silent track runs while playing, so Windows treats KarteiKarte as playing media: the media keys,
+// headphone buttons and the volume flyout's controls then reach the Media Session handlers below.
+const silence = (() => {
+  const rate = 8000, n = rate * 2, b = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) b.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, n * 2, true);
+  const a = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' })));
+  a.loop = true;
+  return a;
+})();
+if ('mediaSession' in navigator) {
+  const on = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, () => { if (player.deck) fn(); }); } catch (e) { /* not supported */ } };
+  on('play', () => player.play());
+  on('pause', () => player.pause());
+  on('nexttrack', () => player.skip());
+  on('previoustrack', () => player.back());
 }
-function listenPlay(o) {
-  if (!o.order[o.index]) return;
-  o.playing = true; render();
-  Speaker.play(listenSegments(o, o.order[o.index]), () => {
-    if (!o.playing) return;
-    if (o.index + 1 < o.order.length) { o.index++; listenPlay(o); } else { o.playing = false; render(); }
-  });
+let lastNowPlaying = '', listenFrame = 0;
+function listenChanged(p) {
+  // Show words keeps the display on; Audio only keeps playing when the screen turns off.
+  api.keepAwake(p.deck ? (p.keepScreenOn ? 'display' : p.playing ? 'app' : null) : null);
+  if (p.playing && p.deck) silence.play().catch(() => {}); else silence.pause();
+  if ('mediaSession' in navigator) {
+    const np = p.nowPlaying();
+    const key = JSON.stringify(np);
+    if (key !== lastNowPlaying) {
+      lastNowPlaying = key;
+      navigator.mediaSession.metadata = np ? new MediaMetadata({ title: np.title, artist: np.artist, album: np.album }) : null;
+    }
+    navigator.mediaSession.playbackState = !np ? 'none' : np.playing ? 'playing' : 'paused';
+  }
+  // Many changes come at once while a word plays; draw once per frame, and not while a slider is held.
+  if (!listenFrame) listenFrame = requestAnimationFrame(() => { listenFrame = 0; if (!ui.dragging) render(); });
 }
-function listenPause(o) { o.playing = false; Speaker.stop(); render(); }
-function listenStep(o, d) {
-  const was = o.playing;
-  listenPause(o);
-  o.index = Math.min(Math.max(0, o.index + d), Math.max(0, o.order.length - 1));
-  if (was) listenPlay(o); else render();
-}
+
+function startListen(deck) { Speaker.stop(); openOverlay({ type: 'listen', deck }); player.open(deck, store); }
+
 function renderListen(o) {
-  const item = o.order[o.index];
+  const p = player, item = p.current, first = p.mode === 'deEn', big = p.keepScreenOn;
+  const line = (text, german, hidden) => `<div class="lw ${big ? 'big' : ''} ${p.speakingGerman === german ? 'speaking' : ''}" style="${hidden ? 'opacity:0' : ''}">${esc(text)}</div>`;
+  const word = item ? `<div class="now">
+      ${line(first ? item.german : item.english, first, false)}
+      ${line(first ? item.english : item.german, !first, !(p.answerShown || (!p.playing && !p.keepScreenOn)))}
+      ${p.keepScreenOn && p.answerShown && item.meaning ? `<div class="lmeaning">= ${esc(item.meaning)}</div>` : ''}
+      <div class="tiny faint">${p.index + 1} of ${p.items.length}</div></div>`
+    : '<div class="now"><div class="muted">No words in this deck</div></div>';
   const body = `<div class="listen">
-    <div class="seg"><button class="${o.mode === 'deEn' ? 'on' : ''}" data-mode="deEn">German → English</button><button class="${o.mode === 'enDe' ? 'on' : ''}" data-mode="enDe">English → German</button></div>
-    <div class="muted">${o.mode === 'deEn' ? 'German word, short gap, German again, then the English.' : 'English word, then a pause for you to say the German, then the answer.'}</div>
-    <div class="now">${item ? `<div class="a">${esc(o.mode === 'deEn' ? item.german : item.english)}</div><div class="b">${esc(o.mode === 'deEn' ? item.english : item.german)}</div>
-      <div class="tiny faint">${o.index + 1} of ${o.order.length}</div>` : '<div class="muted">No words in this deck.</div>'}</div>
+    <div class="seg"><button class="${big ? '' : 'on'}" data-screen="0">Audio only</button><button class="${big ? 'on' : ''}" data-screen="1">Show words</button></div>
+    ${word}
+    ${p.lastRated ? `<div class="small muted">${esc(p.lastRated)}</div>` : ''}
     ${Speaker.german ? '' : '<div class="warn small">No German voice is installed, so German is read with another voice. Add one in Windows Settings → Time &amp; language → Speech.</div>'}
-    <div class="transport"><button class="icon" id="lPrev" title="Previous">⏮</button>
-      <button class="play" id="lPlay" title="Play / pause (Space)">${o.playing ? '⏸' : '▶'}</button>
-      <button class="icon" id="lNext" title="Next">⏭</button></div>
-    <div class="row"><span>Pause</span><input type="range" id="lGap" min="1" max="8" step="0.5" value="${o.gap}"><span style="width:40px">${o.gap.toFixed(1)}s</span></div>
-    <div class="row" style="justify-content:space-between"><span>Shuffle</span><input type="checkbox" class="switch" id="lShuffle" ${o.shuffled ? 'checked' : ''}></div></div>`;
-  return `<div class="sheet narrow tall">${head(`Listen: ${o.deck.title}`, '<button class="btn" data-close>Done</button>', '')}<div class="sheet-body">${body}</div></div>`;
+    <div class="transport"><button class="icon" id="lBack" title="Hear again (media key: previous)">⏮</button>
+      <button class="play" id="lPlay" title="${p.playing ? 'Pause' : 'Play'} (Space)">${p.playing ? '⏸' : '▶'}</button>
+      <button class="icon" id="lSkip" title="Skip (media key: next)">⏭</button></div>
+    <div class="lrate"><button class="btn lno" id="lAgain" title="←">✕ Don't know</button><button class="btn lyes" id="lGood" title="→">✓ Know it</button></div>
+    <div class="row" title="Speed"><span>🐢</span><input type="range" id="lSpeed" min="0.6" max="1.4" step="0.05" value="${p.speed}"><span>🐇</span><span class="lspeed">${p.speed.toFixed(2)}×</span></div></div>`;
+  return `<div class="sheet narrow tall">${head(o.deck.title, '<button class="btn" data-close>Done</button>', '<button class="btn" id="lOptions" title="Options">⚙ Options</button>')}<div class="sheet-body">${body}</div></div>`;
+}
+
+function renderListenOptions() {
+  const p = player;
+  const sel = (id, list, value) => `<select class="text" id="${id}">${list.map((x) => `<option value="${x.id}" ${x.id === value ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`;
+  const body = `<div class="form-box">
+      <div class="form-row"><span class="lbl">Direction</span>${sel('loMode', KK.LISTEN_MODES, p.mode)}</div>
+      <div class="form-row"><span class="lbl">Order</span>${sel('loOrder', KK.LISTEN_ORDERS, p.orderBy)}</div>
+      <div class="form-row"><span class="lbl">Pause</span><input type="range" id="loGap" style="flex:2" min="1" max="8" step="0.5" value="${p.gap}"><span class="lgap" style="white-space:nowrap;width:44px;text-align:right">${p.gap.toFixed(1)} s</span></div></div>
+    <div class="form-foot">${p.mode === 'deEn' ? 'German twice, then the English. The pause comes before the next word.' : 'English, then a pause for you to say the German, then the German.'}</div>
+    <div class="form-box"><div class="form-row"><span class="lbl">Skipping means</span>${sel('loSkip', KK.LISTEN_SKIPS, p.skipMeans)}</div></div>
+    <div class="form-foot">Applies to the skip button here and to the media keys on your keyboard and headphones. It updates when the word is due next. Words that simply play through are not rated.</div>`;
+  return `<div class="sheet narrow">${head('Listening options', '', '<button class="btn" data-close>Done</button>')}<div class="sheet-body">${body}</div></div>`;
 }
 
 // ───────────── Events ─────────────
@@ -619,7 +674,7 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.menu) { const fn = menuActions[t.dataset.menu]; ui.menu = null; render(); if (fn) fn(t.dataset.arg); return; }
   if (t.dataset.rate) { rate(o, o.current, +t.dataset.rate); return; }
   if (t.dataset.answer) { swipe(o, t.dataset.answer === 'good' ? 3 : 1, t.dataset.answer === 'good'); return; }
-  if (t.dataset.mode) { o.mode = t.dataset.mode; if (o.playing) listenPlay(o); else render(); return; }
+  if (t.dataset.screen) { player.setOption('keepScreenOn', t.dataset.screen === '1'); return; }
   if (t.dataset.step) {
     const k = t.dataset.step, d = +t.dataset.d;
     const [lo, hi] = k === 'sessionSize' ? [5, 500] : [0, 200];
@@ -669,9 +724,12 @@ document.addEventListener('click', async (e) => {
     }
     case 'chooseFolder': { const f = await api.sharedChoose(); if (f) { store.pullSharedProgress(); store.saveProgress(); } render(); break; }
     case 'stopFolder': api.sharedClear(); render(); break;
-    case 'lPlay': o.playing ? listenPause(o) : listenPlay(o); break;
-    case 'lPrev': listenStep(o, -1); break;
-    case 'lNext': listenStep(o, 1); break;
+    case 'lPlay': player.toggle(); break;
+    case 'lBack': player.back(); break;
+    case 'lSkip': player.skip(); break;
+    case 'lAgain': player.rate(1); break;
+    case 'lGood': player.rate(3); break;
+    case 'lOptions': openOverlay({ type: 'listenOptions' }); break;
     default: break;
   }
 });
@@ -685,7 +743,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('mousedown', (e) => {
   if (e.target.classList && e.target.classList.contains('overlay')) {
     const o = topOverlay();
-    if (o && ['tenses', 'detail', 'confirm', 'settings'].includes(o.type)) closeOverlay();
+    if (o && ['tenses', 'detail', 'confirm', 'settings', 'listenOptions'].includes(o.type)) closeOverlay();
   }
 });
 
@@ -700,6 +758,8 @@ const menuActions = {
   resetItem: () => { const it = store.item(topOverlay().itemID); confirmDialog('Reset review progress for this word?', 'Both of its cards go back to new.', () => store.resetItem(it), 'Reset'); },
 };
 
+document.addEventListener('pointerdown', (e) => { if (e.target.matches && e.target.matches('input[type=range]')) ui.dragging = true; });
+document.addEventListener('pointerup', () => { if (ui.dragging) { ui.dragging = false; render(); } });
 document.addEventListener('input', (e) => {
   const t = e.target, o = topOverlay();
   if (t.id === 'search') {
@@ -709,7 +769,8 @@ document.addEventListener('input', (e) => {
     o.f[t.dataset.field] = t.value;
     const b = $('editSave'); if (b) b.disabled = !(o.f.german.trim() && o.f.english.trim());
   } else if (t.id === 'retention') { store.settings.retention = +t.value; api.storeSet('retention', +t.value); t.previousElementSibling.innerHTML = `Target recall: <b>${Math.round(+t.value * 100)}%</b>`; }
-  else if (t.id === 'lGap') { o.gap = +t.value; t.nextElementSibling.textContent = o.gap.toFixed(1) + 's'; }
+  else if (t.id === 'lSpeed') { player.speed = +t.value; t.parentNode.querySelector('.lspeed').textContent = player.speed.toFixed(2) + '×'; }
+  else if (t.id === 'loGap') { player.gap = +t.value; t.nextElementSibling.textContent = player.gap.toFixed(1) + ' s'; }
 });
 document.addEventListener('change', (e) => {
   const t = e.target, o = topOverlay();
@@ -727,10 +788,11 @@ document.addEventListener('change', (e) => {
       break;
     }
     case 'ed-type': o.f.type = t.value; render(); break;
-    case 'lShuffle':
-      listenPause(o); o.shuffled = t.checked;
-      o.order = t.checked ? store.items(o.deck).map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]) : store.items(o.deck);
-      o.index = 0; render(); break;
+    case 'lSpeed': player.setOption('speed', +t.value); break;
+    case 'loGap': player.setOption('gap', +t.value); break;
+    case 'loMode': player.setOption('mode', t.value); break;
+    case 'loOrder': player.setOption('orderBy', t.value); break;
+    case 'loSkip': player.setOption('skipMeans', t.value); break;
     default: break;
   }
 });
@@ -755,7 +817,11 @@ document.addEventListener('keydown', (e) => {
     else if (e.key.toLowerCase() === 't' && item && item.type === KK.TYPE.verb && !o.current.tense && (o.current.direction === 'de2en' || o.revealed)) {
       openOverlay({ type: 'tenses', itemID: item.id, selected: 'Präsens', highlight: null });
     }
-  } else if (o && o.type === 'listen' && e.key === ' ') { e.preventDefault(); o.playing ? listenPause(o) : listenPlay(o); }
+  } else if (o && o.type === 'listen' && !(e.target.matches && e.target.matches('input[type=range]'))) {
+    if (e.key === ' ') { e.preventDefault(); player.toggle(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); player.rate(1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); player.rate(3); }
+  }
 });
 
 // ───────────── Start-up: pull the sheet when the app opens or comes back, at most every 10 minutes ─────────────
@@ -778,7 +844,13 @@ api.on('snapshot:run', (view) => {
   else if (view === 'detail' && verb) openOverlay({ type: 'detail', itemID: verb.id });
   else if (view === 'tenses' && verb) openOverlay({ type: 'tenses', itemID: verb.id, selected: 'Perfekt' });
   else if (view === 'settings') openOverlay({ type: 'settings' });
-  else if (view === 'listen' && deck) startListen(deck);
+  else if (view === 'listen' && deck) { player.setOption('keepScreenOn', false); startListen(deck); }
+  else if (view === 'listenWords' && deck) {   // Show words, part-way through a word (nothing is spoken)
+    player.setOption('keepScreenOn', true); startListen(deck);
+    const i = player.items.findIndex((x) => x.meaning); if (i > 0) player.index = i;
+    player.answerShown = true; player.speakingGerman = player.mode !== 'deEn';
+    player.lastRated = `${player.items[0].german}: marked as known`;
+  } else if (view === 'listenOptions' && deck) { startListen(deck); openOverlay({ type: 'listenOptions' }); }
   else if (view === 'edit' && verb) { openOverlay({ type: 'detail', itemID: verb.id }); openEdit(verb, topOverlay()); }
   render();
   setTimeout(() => api.snapshotReady(), 300);

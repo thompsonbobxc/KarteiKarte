@@ -2,7 +2,7 @@
 // Main process: the window, files in %APPDATA%\KarteiKarte, the progress sync folder, networking,
 // "Sign in with Google" (loopback redirect + PKCE, Desktop OAuth client) and updates from GitHub (win-v* releases).
 'use strict';
-const { app, BrowserWindow, Menu, ipcMain, dialog, shell, net, safeStorage, nativeTheme } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, net, safeStorage, nativeTheme, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -51,6 +51,15 @@ ipcMain.on('file:save', (e, name, obj) => {
 });
 ipcMain.on('store:get', (e, key) => { e.returnValue = settings[key]; });
 ipcMain.on('store:set', (_e, key, value) => { settings[key] = value; saveSettings(); });
+
+// ── Listen: keep the display on while "Show words" is open, and keep playing with the screen off otherwise ──
+let blocker = null;
+ipcMain.on('power:keepAwake', (_e, kind) => {
+  const want = kind === 'display' ? 'prevent-display-sleep' : kind === 'app' ? 'prevent-app-suspension' : null;
+  if (blocker && blocker.type === want) return;
+  if (blocker) { powerSaveBlocker.stop(blocker.id); blocker = null; }
+  if (want) blocker = { type: want, id: powerSaveBlocker.start(want) };
+});
 
 // The progress sync folder (e.g. iCloud Drive\KarteiKarte, shared with the Mac and iPhone).
 const sharedFile = () => (settings.syncFolder ? path.join(settings.syncFolder, 'progress.json') : null);

@@ -290,6 +290,123 @@ function fakeIO(opts = {}) {
   await sW.enrichVerbs();
   ok('enrich gives up after 3 failed batches', calls.length === 12, calls.length);
 
+  // ── 7. Listen (ListenPlayer): order, what is spoken, ratings from skips, Again comes back, starting over ──
+  const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  function listenIO(prefs = {}) {
+    const lio = { spoken: [], pending: [], stops: 0, prefs: { get: (k) => prefs[k], set: (k, v) => { prefs[k] = v; } }, saved: prefs,
+      watchdog: [], rnd: 0.3 };
+    lio.speak = (text, german, rate) => new Promise((res) => { lio.spoken.push([text, german, rate]); lio.pending.push(res); });
+    lio.stopSpeech = () => { lio.stops++; const p = lio.pending; lio.pending = []; p.forEach((r) => r()); };
+    lio.sleep = (ms) => (ms === 25000 ? new Promise((res) => lio.watchdog.push(res)) : Promise.resolve());
+    lio.random = () => lio.rnd;
+    lio.finish = async () => { await flush(); const r = lio.pending.shift(); if (r) r(); await flush(); };
+    return lio;
+  }
+  const sL = new KK.Store(fakeIO(), () => t);
+  await sL.sync();
+  const deckL = sL.decks().overview[0];
+  const names = sL.items(deckL).map((i) => i.german);
+  const lio = listenIO();
+  let changes = 0;
+  const lp = new KK.ListenPlayer(lio, () => changes++);
+  ok('listen defaults', lp.mode === 'deEn' && lp.orderBy === 'due' && lp.skipMeans === 'knew' && lp.speed === 1 && lp.gap === 3 && lp.keepScreenOn === false);
+  // Due first: overdue (oldest first), then new words in list order, then words not due yet (soonest first).
+  const review = (due) => Object.assign(KK.newCard(), { phase: 'review', stability: 5, difficulty: 5, due, lastReview: t - 86400000, reps: 2 });
+  sL.progress.cards[KK.cardKey(KK.cardID(sL.items(deckL)[4].id, 'de2en'))] = review(t - 3600000);
+  sL.progress.cards[KK.cardKey(KK.cardID(sL.items(deckL)[2].id, 'de2en'))] = review(t - 7200000);
+  sL.progress.cards[KK.cardKey(KK.cardID(sL.items(deckL)[0].id, 'de2en'))] = review(t + 7200000);
+  sL.progress.cards[KK.cardKey(KK.cardID(sL.items(deckL)[1].id, 'de2en'))] = review(t + 3600000);
+  sL.progress.cards[KK.cardKey(KK.cardID(sL.items(deckL)[3].id, 'en2de'))] = review(t - 3600000);   // other direction: ignored
+  lp.open(deckL, sL);
+  const order = lp.items.map((i) => names.indexOf(i.german));
+  ok('listen due first', eq(order, [2, 4, 3, 5, 1, 0]), order);
+  lp.setOption('orderBy', 'list');
+  ok('listen list order', eq(lp.items.map((i) => i.german), names) && lio.saved.listenOrder === 'list');
+  lp.setOption('orderBy', 'shuffled');
+  ok('listen shuffled', lp.items.length === 6 && !eq(lp.items.map((i) => i.german), names) && eq(lp.items.map((i) => i.german).sort(), names.slice().sort()));
+  lp.setOption('orderBy', 'list');
+
+  // German → English: German twice, then English, with the answer shown only when the English starts.
+  const w0 = lp.current;
+  lp.play(); await flush();
+  ok('listen speaks German first', eq(lio.spoken, [[KK.speakable(w0.german), true, 0.9]]) && lp.speakingGerman === true && !lp.answerShown && lp.playing);
+  ok('listen now playing hides the answer', lp.nowPlaying().title === w0.german && lp.nowPlaying().artist === '…' && lp.nowPlaying().album === 'KarteiKarte · All words');
+  await lio.finish();
+  ok('listen German twice', lio.spoken.length === 2 && lio.spoken[1][1] === true && !lp.answerShown);
+  await lio.finish();
+  ok('listen then English, answer shown', lio.spoken.length === 3 && lio.spoken[2][0] === KK.speakable(w0.english) && lio.spoken[2][1] === false && lp.answerShown && lp.nowPlaying().artist === w0.english);
+  await lio.finish();
+  ok('listen plays on to the next word, unrated', lp.index === 1 && lio.spoken.length === 4 && lio.spoken[3][0] === KK.speakable(lp.current.german)
+    && sL.state(KK.cardID(w0.id, 'de2en')).reps === 2);
+
+  // Hear again: before the answer, back to the word before; after it, the same word again.
+  lp.back(); await flush();
+  ok('listen back before answer → previous word', lp.index === 0 && lp.playing && lio.spoken[lio.spoken.length - 1][0] === KK.speakable(w0.german));
+  await lio.finish(); await lio.finish();
+  ok('listen answer reached', lp.answerShown);
+  lp.back(); await flush();
+  ok('listen back after answer → same word again', lp.index === 0 && !lp.answerShown);
+
+  // Skipping means "I know it" (Good) by default; "Don't know" (Again) comes round again 6 words later.
+  lp.skip(); await flush();
+  const s0 = sL.state(KK.cardID(w0.id, 'de2en'));
+  ok('listen skip = Good', s0.reps === 3 && s0.lastReview === t && lp.index === 1 && /marked as known/.test(lp.lastRated) && lp.playing);
+  ok('listen skip does not touch the other direction', sL.state(KK.cardID(w0.id, 'en2de')).phase === 'new');
+  const w1 = lp.current;
+  lp.rate(1); await flush();
+  ok('listen Again reinserted 6 later', lp.items.length === 7 && lp.items[6] === w1 && lp.index === 2 && /not known/.test(lp.lastRated), lp.items.map((i) => i.german));
+  ok('listen Again rated', sL.state(KK.cardID(w1.id, 'de2en')).lapses === 1);
+  lp.setOption('skipMeans', 'nothing');
+  const w2 = lp.current, w2s = JSON.parse(JSON.stringify(sL.state(KK.cardID(lp.current.id, 'de2en'))));
+  lp.skip(); await flush();
+  ok('listen skip = nothing', eq(sL.state(KK.cardID(w2.id, 'de2en')), w2s) && lp.lastRated === null && lp.index === 3 && lio.saved.listenSkip === 'nothing');
+  lp.setOption('skipMeans', 'missed');
+  lp.skip(); await flush();
+  ok('listen skip = missed → Again', lp.items.length === 8 && /not known/.test(lp.lastRated));
+
+  // Pause cancels everything in flight.
+  lp.pause(); const before = lio.spoken.length;
+  await lio.finish(); await lio.finish();
+  ok('listen pause stops', !lp.playing && lio.spoken.length === before && lp.speakingGerman === null);
+
+  // English → German: English, the pause, then German; switching restarts from the top.
+  lp.setOption('mode', 'enDe');
+  ok('listen mode rebuilds', lp.index === 0 && lp.items.length === 6 && lio.saved.listenMode === 'enDe' && !lp.playing);
+  lio.spoken.length = 0;
+  lp.play(); await flush();
+  ok('listen enDe English first', lio.spoken.length === 1 && lio.spoken[0][1] === false && !lp.answerShown);
+  await lio.finish();
+  ok('listen enDe then German', lio.spoken.length === 2 && lio.spoken[1][1] === true && lp.answerShown);
+  lp.rate(3); await flush();
+  ok('listen rates the listening direction', sL.state(KK.cardID(lp.items[0].id, 'en2de')).reps >= 1);
+
+  // A word the system never finishes: the 25 s watchdog carries on.
+  const n0 = lio.spoken.length;
+  lio.pending.shift();   // that utterance will never end
+  lio.watchdog.forEach((r) => r()); await flush();
+  ok('listen watchdog', lio.spoken.length === n0 + 1);
+  lp.pause();
+
+  // At the end of the deck it starts over with a fresh order.
+  lp.setOption('orderBy', 'shuffled');
+  lp.index = lp.items.length - 1;
+  const firstBefore = lp.items.map((i) => i.id).join();
+  lio.rnd = 0.9;
+  lp.setOption('skipMeans', 'nothing');
+  lp.skip();
+  ok('listen starts over with a fresh order', lp.index === 0 && lp.items.length === 6 && lp.items.map((i) => i.id).join() !== firstBefore);
+
+  // Speed, pause and screen are remembered; a new player picks them up.
+  lp.setOption('speed', 1.4); lp.setOption('gap', 5); lp.setOption('keepScreenOn', true);
+  const lp2 = new KK.ListenPlayer(listenIO(lio.saved));
+  ok('listen remembers options', lp2.speed === 1.4 && lp2.gap === 5 && lp2.keepScreenOn === true && lp2.mode === 'enDe' && lp2.orderBy === 'shuffled');
+  ok('listen ignores bad prefs', new KK.ListenPlayer(listenIO({ listenMode: 'x', listenSpeed: 'fast' })).mode === 'deEn');
+  ok('listen speech rate', Math.abs(KK.listenSpeechRate(0.6) - 0.54) < 1e-9 && Math.abs(KK.listenSpeechRate(1.4) - 1.26) < 1e-9 && KK.listenSpeechRate(1) === 0.9);
+  lio.spoken.length = 0; lp.play(); await flush();
+  ok('listen speed reaches the voice', Math.abs(lio.spoken[0][2] - 1.26) < 1e-9);
+  lp.close();
+  ok('listen close', !lp.playing && lp.items.length === 0 && lp.nowPlaying() === null && changes > 0);
+
   console.log(fails ? `\n${fails} of ${n} checks FAILED` : `All ${n} core checks passed.`);
   process.exit(fails ? 1 : 0);
 })();

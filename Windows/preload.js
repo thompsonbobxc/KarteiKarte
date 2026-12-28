@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('api', {
   checkForUpdate: () => ipcRenderer.send('update:check'),
   installUpdate: () => ipcRenderer.send('update:install'),
   updateState: () => ipcRenderer.sendSync('update:get'),
+  keepAwake: (kind) => ipcRenderer.send('power:keepAwake', kind),   // 'display', 'app' or null
   snapshotReady: () => ipcRenderer.send('snapshot:ready'),
   on: (channel, fn) => {
     const allowed = ['auth:state', 'update:state', 'app:focus', 'snapshot:run'];

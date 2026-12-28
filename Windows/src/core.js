@@ -801,6 +801,192 @@
     return trimWS(t);
   }
 
+  // ───────────── ListenView.swift (ListenPlayer: a deck played like a podcast) ─────────────
+
+  const LISTEN_MODES = [
+    { id: 'deEn', label: 'German → English', direction: 'de2en' },
+    { id: 'enDe', label: 'English → German', direction: 'en2de' },
+  ];
+  const LISTEN_ORDERS = [{ id: 'due', label: 'Due first' }, { id: 'list', label: 'List order' }, { id: 'shuffled', label: 'Shuffled' }];
+  /** What skipping (the ⏭ button, the media key) says about the word. */
+  const LISTEN_SKIPS = [
+    { id: 'knew', label: 'I know it', rating: 3 },
+    { id: 'missed', label: "I don't know it", rating: 1 },
+    { id: 'nothing', label: 'Nothing', rating: null },
+  ];
+  /** The Mac's AVSpeech rate 0.45 × speed (capped at 0.65), as a Web Speech rate (1 = normal). */
+  const listenSpeechRate = (speed) => Math.min(Math.max(0.9 * speed, 0.5), 1.3);
+
+  /**
+   * Plays a deck: German twice then English (or English, a pause, then German), word after word,
+   * starting over with a fresh order at the end. Rating a word ("Know it", "Don't know", or a skip)
+   * calls store.answer for the listening direction; words that just play through are not rated.
+   *   io.speak(text, german, rate) → Promise that settles when the utterance ends or is stopped
+   *   io.stopSpeech(), io.sleep(ms) → Promise, io.prefs { get(key), set(key, value) }, io.random()
+   */
+  class ListenPlayer {
+    constructor(io, onChange = () => {}) {
+      this.io = io; this.onChange = onChange;
+      const p = io.prefs, get = (k, d, ok) => { const v = p.get(k); return v != null && ok(v) ? v : d; };
+      const isNum = (v) => typeof v === 'number' && isFinite(v);
+      this.mode = get('listenMode', 'deEn', (v) => LISTEN_MODES.some((m) => m.id === v));
+      this.orderBy = get('listenOrder', 'due', (v) => LISTEN_ORDERS.some((m) => m.id === v));
+      this.skipMeans = get('listenSkip', 'knew', (v) => LISTEN_SKIPS.some((m) => m.id === v));
+      this.speed = get('listenSpeed', 1, isNum);
+      this.gap = get('listenGap', 3, isNum);
+      this.keepScreenOn = get('listenScreenOn', false, (v) => typeof v === 'boolean');
+      this.items = []; this.index = 0; this.playing = false;
+      this.answerShown = false;     // the second language has been reached
+      this.speakingGerman = null;   // which side is being spoken right now
+      this.lastRated = null;
+      this.store = null; this.deck = null;
+      this.gen = 0;                 // bumped to cancel whatever is playing
+    }
+
+    get current() { return this.items[this.index] || null; }
+    get direction() { return LISTEN_MODES.find((m) => m.id === this.mode).direction; }
+    changed() { this.onChange(this); }
+
+    /** Changes an option and remembers it; direction and order rebuild the list. */
+    setOption(key, value) {
+      const pref = { mode: 'listenMode', orderBy: 'listenOrder', skipMeans: 'listenSkip', speed: 'listenSpeed', gap: 'listenGap', keepScreenOn: 'listenScreenOn' }[key];
+      if (!pref) return;
+      const old = this[key];
+      this[key] = value;
+      this.io.prefs.set(pref, value);
+      if ((key === 'mode' || key === 'orderBy') && old !== value) this.rebuild(); else this.changed();
+    }
+
+    // Opening and closing
+    open(deck, store) { this.deck = deck; this.store = store; this.lastRated = null; this.rebuild(); }
+    close() { this.pause(); this.deck = null; this.items = []; this.changed(); }
+
+    ordered() {
+      const { store, deck } = this;
+      if (!store || !deck) return [];
+      const all = store.items(deck);
+      if (this.orderBy === 'list') return all;
+      if (this.orderBy === 'shuffled') {
+        const a = all.slice();
+        for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.io.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+        return a;
+      }
+      // Overdue words first, then new ones, then words that aren't due yet (soonest first).
+      const now = store.now(), due = [], fresh = [], later = [];
+      for (const item of all) {
+        const s = store.state(cardID(item.id, this.direction));
+        if (s.phase === 'new') fresh.push(item); else if (s.due <= now) due.push([item, s.due]); else later.push([item, s.due]);
+      }
+      const byDue = (a, b) => a[1] - b[1];
+      return due.sort(byDue).map((x) => x[0]).concat(fresh, later.sort(byDue).map((x) => x[0]));
+    }
+
+    rebuild() {
+      if (!this.deck) return;
+      const was = this.playing;
+      this.halt();
+      this.items = this.ordered(); this.index = 0; this.answerShown = false;
+      if (was) this.play(); else this.changed();
+    }
+
+    // Controls
+    toggle() { if (this.playing) this.pause(); else this.play(); }
+
+    play() {
+      if (!this.current) return;
+      this.halt();
+      this.playing = true;
+      this.changed();
+      const my = this.gen;
+      (async () => {
+        while (my === this.gen && this.current) {
+          await this.playWord(my);
+          if (my !== this.gen) return;
+          this.move(1);
+        }
+      })();
+    }
+
+    pause() { this.halt(); this.playing = false; this.changed(); }
+
+    /** Skip to the next word, telling the spaced repetition what the skip means. */
+    skip() { this.rate(LISTEN_SKIPS.find((s) => s.id === this.skipMeans).rating); }
+
+    rate(rating) {
+      const item = this.current;
+      if (!item) return;
+      const was = this.playing;
+      this.halt();
+      if (rating) {
+        this.store.answer(cardID(item.id, this.direction), rating);
+        this.lastRated = `${item.german}: ` + (rating === 1 ? 'marked as not known, coming up again soon' : 'marked as known');
+        // A word you didn't know comes round again a few words later.
+        if (rating === 1) this.items.splice(Math.min(this.index + 6, this.items.length), 0, item);
+      } else this.lastRated = null;
+      this.move(1);
+      if (was) this.play();
+    }
+
+    /** Hear the word again; right at its start, go to the one before. */
+    back() {
+      const was = this.playing;
+      this.halt();
+      if (!this.answerShown) this.move(-1);
+      this.answerShown = false;
+      if (was) this.play(); else this.changed();
+    }
+
+    move(d) {
+      this.answerShown = false;
+      if (this.index + d >= this.items.length) { this.items = this.ordered(); this.index = 0; }   // start over with a fresh order
+      else this.index = Math.max(0, this.index + d);
+      this.changed();
+    }
+
+    halt() {
+      this.gen++;
+      this.io.stopSpeech();
+      this.speakingGerman = null;
+    }
+
+    // Speaking
+    async playWord(my) {
+      const item = this.current;
+      if (!item) return;
+      this.answerShown = false;
+      this.changed();
+      const live = () => my === this.gen;
+      const rest = async (s) => { if (live()) await this.io.sleep(s * 1000); };
+      const say = async (text, german) => {
+        if (!live()) return;
+        this.speakingGerman = german; this.changed();
+        // If the system never reports the end of a word, carry on instead of going quiet.
+        await Promise.race([this.io.speak(speakable(text), german, listenSpeechRate(this.speed)), this.io.sleep(25000)]);
+        if (live()) { this.speakingGerman = null; this.changed(); }
+      };
+      const answer = () => { if (!live()) return false; this.answerShown = true; this.changed(); return true; };
+      await rest(0.15);
+      if (this.mode === 'deEn') {
+        await say(item.german, true); await rest(1.2);
+        await say(item.german, true); await rest(0.8);
+        if (!answer()) return;
+        await say(item.english, false); await rest(this.gap);
+      } else {
+        await say(item.english, false); await rest(this.gap);
+        if (!answer()) return;
+        await say(item.german, true); await rest(1.5);
+      }
+    }
+
+    /** What the system media controls show (Mac: MPNowPlayingInfo). */
+    nowPlaying() {
+      const item = this.current;
+      if (!item || !this.deck) return null;
+      const de = this.mode === 'deEn';
+      return { title: de ? item.german : item.english, artist: this.answerShown ? (de ? item.english : item.german) : '…', album: `KarteiKarte · ${this.deck.title}`, playing: this.playing };
+    }
+  }
+
   // ───────────── Store.swift ─────────────
 
   const MESSAGES = {
@@ -1160,5 +1346,6 @@
     quoted, column, pathEscaped, fetchURL, tabsURL, valuesURL, writeURL, writeBody, parseSheets, APIError,
     TENSES, tenseEnglish, PRONOUNS, verbParts, refine, tenses, displayInfinitive, WIKTIONARY_UA, wiktionaryURL, parseWiktionary,
     speakable, capitalizedFirst, Store, MESSAGES,
+    LISTEN_MODES, LISTEN_ORDERS, LISTEN_SKIPS, listenSpeechRate, ListenPlayer,
   };
 });

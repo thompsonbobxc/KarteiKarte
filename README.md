@@ -43,6 +43,11 @@ To remove it: **Settings → Apps → Installed apps → KarteiKarte → Uninsta
 buttons* on (Settings), **1–4** rate the card. **T** opens a verb's tenses, **Esc** closes a window, **Ctrl+R** syncs.
 Read-aloud is off until you turn it on in the study window or Settings.
 
+**Listen** plays a deck like a podcast: *Audio only*, or *Show words* (large text, and the screen stays on). **Space**
+plays and pauses, **→** = know it, **←** = don't know (it comes back a few words later). The media keys on your
+keyboard or headphones work too: *next* skips the word (Options → *Skipping means* decides whether that counts as
+knowing it), *previous* plays it again. Speed, direction, order (due words first) and the pause are under ⚙ Options.
+
 **German voice:** KarteiKarte uses the voices installed in Windows. If Settings shows *German voice: None installed*,
 add one under **Windows Settings → Time & language → Speech → Manage voices → Add voices → Deutsch (Deutschland)**,
 then restart KarteiKarte.
