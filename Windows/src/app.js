@@ -11,9 +11,9 @@ document.title = info.title;
 const store = new KK.Store({
   load: (n) => api.load(n),
   save: (n, o) => api.save(n, o),
-  hasShared: () => api.sharedHas(),
-  loadShared: () => (api.sharedHas() ? api.sharedLoad() : null),
-  saveShared: (o) => api.sharedSave(o),
+  hasShared: () => !!api.sharedName(),
+  readShared: () => api.sharedRead(),
+  writeShared: (o, stamp) => api.sharedWrite(o, stamp),
   http: (m, u, o) => api.http(m, u, o),
   downloadXLSX: (u) => api.downloadXLSX(u),
   token: async () => {
@@ -122,6 +122,7 @@ function render() {
     renderSidebar();
     renderMain();
     renderOverlays();
+    fitTables();
     for (const [k, top] of scroll) { const el = document.querySelector(`[data-keep-scroll="${k}"]`); if (el) el.scrollTop = top; }
     if (focusId && $(focusId) && document.activeElement !== $(focusId)) {
       const el = $(focusId); el.focus();
@@ -129,6 +130,9 @@ function render() {
     }
   } finally { rendering = false; }
 }
+
+/** "to review" capsule: blue when reviews are due, green when it's only words not tried yet. */
+const reviewTag = (text, due, title = '') => `<span class="badge ${due ? '' : 'fresh'}" title="${esc(title)}">${esc(text)}</span>`;
 
 function renderSidebar() {
   const d = store.decks();
@@ -138,7 +142,7 @@ function renderSidebar() {
       : opts.indent ? '<span class="indent"></span>' : '';
     return `<div class="deck-row ${ui.selection === id ? 'selected' : ''}" data-deck="${esc(id)}">${chev}
       <span class="ico">${deckIcon(deck)}</span><span class="name" title="${esc(deck.title)}">${esc(deck.title)}</span>
-      ${s.due > 0 ? `<span class="badge">${s.due}</span>` : ''}<span class="count">${store.items(deck).length}</span></div>`;
+      ${s.toReview > 0 ? reviewTag(s.toReview.toLocaleString('en'), s.due > 0, `${plural(s.toReview, 'card')} to review`) : s.total > 0 ? '<span class="done" title="Nothing to review">✓</span>' : ''}</div>`;
   };
   let h = '';
   if (store.lastError) {
@@ -181,17 +185,17 @@ function renderMain() {
     return;
   }
   const s = store.stats(deck);
-  const newToday = Math.min(s.new, store.newRemainingToday);
   const q = ui.search.toLowerCase();
   const items = store.items(deck).filter((i) => !q || i.german.toLowerCase().includes(q) || i.english.toLowerCase().includes(q));
   const verbs = store.verbCount(deck);
   const now = Date.now();
   const words = items.map((it) => {
-    const st = store.state(KK.cardID(it.id, 'de2en'));
-    const when = st.phase === 'new' ? '' : st.due <= now ? 'due' : KK.FSRS.format((st.due - now) / 1000);
+    const dues = store.settings.directions.map((d) => store.state(KK.cardID(it.id, d))).filter((st) => st.phase !== 'new').map((st) => st.due);
+    const when = store.isToReview(it, now) ? reviewTag('to review', dues.some((x) => x <= now))
+      : dues.length ? `<span class="when" title="Next review">${KK.FSRS.format((Math.min(...dues) - now) / 1000)}</span>` : '';
     return `<div class="word" data-item="${esc(it.id)}"><div class="txt"><div class="de ${genderClass(it)}">${esc(it.german)}</div>
       <div class="en">${esc(it.meaning ? `= ${it.meaning} · ${it.english}` : it.english)}</div></div>
-      ${when ? `<span class="when">${when}</span>` : ''}
+      ${when}
       ${it.type === KK.TYPE.verb ? `<button class="icon" data-tenses="${esc(it.id)}" title="Tense table">▦</button>` : ''}
       ${speakBtn(it.german)}</div>`;
   }).join('');
@@ -199,17 +203,17 @@ function renderMain() {
   main.innerHTML = `<div class="deck">
     <div class="deck-head"><h2>${esc(KK.deckFullTitle(deck))}</h2><button class="icon" id="deckMore" title="More">⋯</button></div>
     <div class="stats">
-      <div class="stat"><div class="n" style="color:var(--blue)">${s.due}</div><div class="l">Due</div><div class="s">today</div></div>
-      <div class="stat"><div class="n" style="color:var(--green)">${newToday}</div><div class="l">New</div><div class="s">today</div></div>
-      <div class="stat"><div class="n muted">${s.learned}</div><div class="l">Learned</div><div class="s">of ${s.total} cards</div></div>
+      <div class="stat"><div class="n" style="color:var(--blue)">${s.due}</div><div class="l">Due again</div></div>
+      <div class="stat"><div class="n" style="color:var(--green)">${s.new}</div><div class="l">Not tried yet</div></div>
+      <div class="stat"><div class="n muted">${s.learned}</div><div class="l">Learned</div></div>
     </div>
     <div class="actions">
-      <button class="btn primary big" id="studyBtn" ${s.total === 0 ? 'disabled' : ''}>▶ ${s.due + newToday > 0 ? 'Study now' : 'Study ahead'}</button>
+      <button class="btn primary big" id="studyBtn" ${s.total === 0 ? 'disabled' : ''}>▶ Study now</button>
       <button class="btn big" id="listenBtn">🎧 Listen</button>
     </div>
     ${verbs > 0 ? `<div class="drill"><button class="btn big" id="drillBtn">▦ Verb tense drill (${plural(verbs, 'verb')}) ▾</button></div>` : ''}
     <input class="search" id="search" placeholder="Search this deck" value="${esc(ui.search)}">
-    <div class="list-title">${plural(items.length, 'word')}</div>
+    <div class="list-title">${plural(items.length, 'word')} · ${s.toReview > 0 ? `${s.toReview} of ${s.total} cards to review` : 'nothing to review'}</div>
     <div class="word-list">${words}</div></div>${renderMenu()}`;
   if (searchFocused) $('search').focus();
 }
@@ -259,42 +263,43 @@ function renderOverlay(o, top) {
 
 function startStudy(deck, tense = null) {
   const s = { type: 'study', deck, tense, queue: [], current: null, revealed: false, reviewed: 0, waitingUntil: null,
-    extraNew: 0, seen: new Set(), limit: 0, person: 0, fly: null };
+    seen: new Map(), person: 0, fly: null };   // seen: cards shown this session, by key
   openOverlay(s);
-  refill(s);
+  studyMore(s);
 }
 const sameCard = (a, b) => a && b && KK.cardKey(a) === KK.cardKey(b);
 const tenseRows = (item, tense) => { const t = (store.conjugation(item) || []).find((x) => x.name === tense); return t ? t.rows : null; };
 
-/** Keeps cards already seen (learning steps) and adds new ones only up to the session size. */
-function limited(s, q) {
-  if (s.limit === 0) s.limit = store.settings.sessionSize;
-  let room = s.limit - s.seen.size;
-  return q.filter((id) => {
-    if (s.seen.has(KK.cardKey(id))) return true;
-    if (room <= 0) return false;
-    room--; return true;
-  });
-}
-function refill(s) {
-  s.queue = limited(s, store.queue(s.deck, s.tense, Date.now(), s.extraNew));
-  s.waitingUntil = null;
+/** Cards of this deck that are still untried or due. */
+const leftToReview = (s) => store.stats(s.deck, s.tense).toReview;
+
+/** Start a round: up to "cards per session" that haven't been shown yet. */
+function studyMore(s) {
+  const size = store.settings.sessionSize;
+  s.queue = store.session(s.deck, { tense: s.tense, size, excluding: s.seen });
+  // Everything left was already shown in this session, so allow repeats.
+  if (!s.queue.length && leftToReview(s) > 0) s.queue = store.session(s.deck, { tense: s.tense, size });
   next(s);
 }
 function next(s) {
-  s.revealed = false; s.fly = null;
+  s.revealed = false; s.fly = null; s.waitingUntil = null;
   clearTimeout(s.waitTimer);
   if (!s.queue.length) {
-    s.current = null;
-    const up = store.upcomingLearning(s.deck, s.tense).find(([id]) => s.seen.has(KK.cardKey(id)));
-    s.waitingUntil = up ? up[1] : null;
-    if (s.waitingUntil) s.waitTimer = setTimeout(() => { if (ui.overlays.includes(s)) { refill(s); render(); } }, Math.max(0, s.waitingUntil - Date.now()) + 200);
-    render();
-    return;
+    // Cards missed earlier come back once their short learning gap is over.
+    const now = Date.now(), learning = store.learning(s.seen.values());
+    s.queue = learning.filter(([, due]) => due <= now).map(([id]) => id);
+    if (!s.queue.length) {
+      s.current = null;
+      const up = learning.find(([, due]) => due <= now + 20 * 60000);
+      s.waitingUntil = up ? up[1] : null;
+      if (up) s.waitTimer = setTimeout(() => { if (ui.overlays.includes(s)) next(s); }, up[1] - now + 200);
+      render();
+      return;
+    }
   }
   const id = s.queue.shift();
   s.current = id;
-  s.seen.add(KK.cardKey(id));
+  s.seen.set(KK.cardKey(id), id);
   const item = store.item(id.item);
   if (id.tense && item) s.person = Math.floor(Math.random() * Math.max(1, (tenseRows(item, id.tense) || [1]).length));
   if (store.settings.autoSpeak && !id.tense && id.direction === 'de2en' && item) Speaker.speak(item.german, true);
@@ -322,8 +327,6 @@ function rate(s, id, r) {
   Speaker.stop();
   store.answer(id, r);
   s.reviewed++;
-  // When the queue runs out, pick up learning cards that have come due again.
-  if (!s.queue.length) s.queue = limited(s, store.queue(s.deck, s.tense, Date.now(), s.extraNew)).filter((x) => !sameCard(x, id));
   next(s);
 }
 
@@ -337,15 +340,15 @@ function renderStudy(s) {
     body = `<div class="center-box"><div class="big-ico">⌛</div><div style="font-weight:600">Next card in</div>
       <div class="timer" id="timer" data-until="${s.waitingUntil}">${countdown(s.waitingUntil)}</div>
       <div class="muted">Cards you're still learning come back after a short gap.</div>
+      ${leftToReview(s) > 0 ? '<button class="btn primary" id="studyMore">Study more now</button>' : ''}
       <button class="btn" data-close>End session</button></div>`;
   } else {
-    const more = store.queue(s.deck, s.tense, Date.now(), s.extraNew).filter((id) => !s.seen.has(KK.cardKey(id))).length;
-    let extra = '';
-    if (s.seen.size >= s.limit && more > 0) extra = `<button class="btn primary" id="keepGoing">Keep going: ${Math.min(more, store.settings.sessionSize)} more</button>`;
-    else if (store.stats(s.deck, s.tense).new > 0) extra = '<button class="btn primary" id="learnMore">Learn 10 more</button>';
+    const left = leftToReview(s);
+    const extra = left > 0 ? `<div class="muted">${left} still to review in this deck.</div><button class="btn primary" id="studyMore">Study ${Math.min(left, store.settings.sessionSize)} more</button>`
+      : s.reviewed > 0 ? '<button class="btn" id="practiseAgain">Practise again</button>' : '';
     body = `<div class="center-box"><div class="big-ico" style="color:var(--green)">✔</div>
-      <h2 style="margin:0">${s.reviewed > 0 ? 'Done for now' : 'Nothing due'}</h2>
-      <div class="muted">${s.reviewed > 0 ? `You reviewed ${plural(s.reviewed, 'card')}.` : 'All cards here are scheduled for later.'}</div>
+      <h2 style="margin:0">${s.reviewed > 0 ? 'Done for now' : 'Nothing to study here'}</h2>
+      ${s.reviewed > 0 ? `<div class="muted">You reviewed ${plural(s.reviewed, 'card')}.</div>` : ''}
       ${extra}<button class="btn" data-close>Close</button></div>`;
   }
   return `<div class="sheet tall">${head(title, '<button class="btn" data-close>Done</button>', right)}<div class="sheet-body">${body}</div></div>`;
@@ -364,11 +367,14 @@ function studyCard(s, item, id) {
   return `<div class="study">${top}<div class="card ${s.fly || ''}" id="card">${content}</div>${controls(s, id)}</div>`;
 }
 
+/** The example sentence (click to hear it) with its English translation underneath. */
+const exampleView = (item) => (item.example ? `<div class="example" data-speak="${esc(item.example)}" title="Click to hear it">${esc(item.example)}</div>`
+  + (item.exampleEnglish ? `<div class="example-en">${esc(item.exampleEnglish)}</div>` : '') : '');
 const germanText = (item) => `<div class="big ${genderClass(item)}">${esc(item.german)} ${speakBtn(item.german)}</div>`;
 const meaningText = (item) => (item.meaning ? `<div class="meaning">= ${esc(item.meaning)} ${speakBtn(item.meaning)}</div>` : '');
 function details(item) {
   return (item.forms ? `<div class="forms">${esc(item.forms)}</div>` : '')
-    + (item.example ? `<div class="example" data-speak="${esc(item.example)}" title="Click to hear it">${esc(item.example)}</div>` : '')
+    + exampleView(item)
     + (item.notes ? `<div class="notes">${esc(item.notes)}</div>` : '')
     + `<div class="chapters">${esc(item.chapters.join(' · '))}</div>`;
 }
@@ -391,11 +397,12 @@ function tenseContent(s, item, tense) {
   const rows = tenseRows(item, tense) || [];
   const row = rows[s.person];
   const parts = store.verbParts(item);
-  let h = `<div class="big">${esc(parts ? KK.displayInfinitive(parts) : item.german)}</div><div class="muted" style="font-size:18px">${esc(item.english)}</div>
+  let h = `<div class="big">${esc(parts ? KK.fullInfinitive(parts) : item.german)}</div><div class="muted" style="font-size:18px">${esc(item.english)}</div>
     <div class="pill"><span>${esc(tense)}</span><span>·</span><span class="who">${esc(row ? row.pronoun : '')}</span></div>`;
   if (s.revealed && row) {
     const answer = tense === 'Imperativ' ? row.form : `${row.pronoun.split('/')[0]} ${row.form}`;
     h += `<div class="big" style="font-size:28px;cursor:pointer" data-speak="${esc(row.form)}">${esc(answer)}</div>`;
+    if (row.english) h += `<div class="muted" style="font-size:18px">${esc(row.english)}</div>`;
     const t = (store.conjugation(item) || []).find((x) => x.name === tense);
     if (t) h += `<div class="table-box">${tenseTable(t, row.pronoun)}</div>`;
     h += `<button class="btn" data-tenses="${esc(item.id)}" data-tense="${esc(tense)}" data-highlight="${esc(row.pronoun)}">▦ All tenses</button>`;
@@ -417,17 +424,21 @@ function controls(s, id) {
 
 function tenseTable(t, highlight) {
   return `<div class="table-title">${esc(t.name)} · ${esc(t.english)}</div><table class="table">${t.rows.map((r) =>
-    `<tr class="${r.pronoun === highlight ? 'hl' : ''}"><td>${esc(r.pronoun)}</td><td>${esc(r.form)}</td></tr>`).join('')}</table>`;
+    `<tr class="${r.pronoun === highlight ? 'hl' : ''}"><td>${esc(r.pronoun)}</td><td class="de">${esc(r.form)}</td><td class="en">${esc(r.english)}</td></tr>`).join('')}</table>`;
+}
+/** English beside the German where every row fits on one line, otherwise underneath it. */
+function fitTables() {
+  for (const t of document.querySelectorAll('#overlays .table')) if (t.scrollWidth > t.parentNode.clientWidth) t.classList.add('stacked');
 }
 function renderTenses(o) {
   const item = store.item(o.itemID);
   const p = item && store.verbParts(item);
   let body;
   if (p) {
-    const ts = KK.tenses(p);
+    const ts = store.conjugation(item);
     const t = ts.find((x) => x.name === o.selected) || ts[0];
-    const meta = [`Hilfsverb: ${p.auxiliary}`, p.particle ? `trennbar (${p.particle}-)` : null, p.preposition].filter(Boolean).join(' · ');
-    body = `<div style="font-size:22px;font-weight:600">${esc(KK.displayInfinitive(p))} ${speakBtn(KK.displayInfinitive(p))}</div>
+    const meta = [`Hilfsverb: ${p.auxiliary}`, p.particle ? `trennbar (${p.particle}-)` : null].filter(Boolean).join(' · ');
+    body = `<div style="font-size:22px;font-weight:600">${esc(KK.fullInfinitive(p))} ${speakBtn(KK.fullInfinitive(p))}</div>
       <div class="muted">${esc(item.english)}</div><div class="small muted" style="margin:2px 0 12px">${esc(meta)}</div>
       <div class="chips" id="chips">${ts.map((x) => `<button class="chip ${x.name === t.name ? 'sel' : ''}" data-chip="${esc(x.name)}">${esc(x.name)}<small>${esc(x.english)}</small></button>`).join('')}</div>
       <div style="margin-top:12px" class="selectable">${tenseTable(t, o.highlight)}</div>
@@ -458,7 +469,7 @@ function renderDetail(o, top) {
     <div class="card-face">${item.meaning ? `<div style="font-size:19px;font-weight:500">= ${esc(item.meaning)}</div>` : ''}
       <div style="font-size:21px">${esc(item.english)}</div>
       ${item.forms ? `<div class="muted">${esc(item.forms)}</div>` : ''}
-      ${item.example ? `<div style="font-style:italic;cursor:pointer" data-speak="${esc(item.example)}">${esc(item.example)}</div>` : ''}
+      ${exampleView(item)}
       ${item.notes ? `<div class="small muted">${esc(item.notes)}</div>` : ''}</div>
     ${status}<div class="tiny faint" style="padding:4px">${esc(item.chapters.join(' · '))}</div>
     ${top ? renderMenu('overlay') : ''}`;
@@ -467,7 +478,7 @@ function renderDetail(o, top) {
 
 function openEdit(item, detail) {
   openOverlay({ type: 'edit', item, detail, saving: false, error: null,
-    f: { german: item.german, meaning: item.meaning || '', english: item.english, type: item.type, forms: item.forms, example: item.example, notes: item.notes } });
+    f: { german: item.german, meaning: item.meaning || '', english: item.english, type: item.type, forms: item.forms, example: item.example, exampleEnglish: item.exampleEnglish || '', notes: item.notes } });
 }
 function renderEdit(o) {
   const f = o.f;
@@ -477,7 +488,7 @@ function renderEdit(o) {
   const body = `<div class="form-section"><h3>Front</h3><div class="form-box">${field('german', 'German')}
       <div class="form-row"><span class="lbl">Type</span><select class="text" id="ed-type">${KK.WORD_TYPES.map((t) => `<option ${t.raw === f.type ? 'selected' : ''}>${t.raw}</option>`).join('')}</select></div></div></div>
     <div class="form-section"><h3>Back</h3><div class="form-box">${field('meaning', 'Bedeutung (German meaning, optional)')}${field('english', 'English')}
-      ${field('forms', f.type === KK.TYPE.verb ? 'Forms: er-form · Präteritum · Perfekt' : 'Plural / forms')}${field('example', 'Example sentence')}${field('notes', 'Notes')}</div></div>
+      ${field('forms', f.type === KK.TYPE.verb ? 'Forms: er-form · Präteritum · Perfekt' : 'Plural / forms')}${field('example', 'Example sentence')}${field('exampleEnglish', 'Example in English')}${field('notes', 'Notes')}</div></div>
     ${o.item.source ? `<div class="form-foot">Saved to the \u201C${esc(o.item.source.tab)}\u201D tab of your Google Sheet.</div>` : ''}
     ${auth.signedIn && !auth.canEdit ? '<div class="form-foot warn">Your Google sign-in only allows reading. Sign in again in Settings and allow editing.</div>' : ''}
     ${o.error ? `<div class="form-foot error">${esc(o.error)}</div>` : ''}`;
@@ -487,7 +498,7 @@ function renderEdit(o) {
 async function saveEdit(o) {
   const f = o.f, t = (x) => x.trim();
   const neu = Object.assign({}, o.item, { german: t(f.german), english: t(f.english), type: f.type, meaning: t(f.meaning) || null,
-    forms: t(f.forms), example: t(f.example), notes: t(f.notes) });
+    forms: t(f.forms), example: t(f.example), exampleEnglish: t(f.exampleEnglish) || null, notes: t(f.notes) });
   o.saving = true; o.error = null; render();
   try {
     const newID = await store.update(o.item, neu);
@@ -535,9 +546,9 @@ function renderSettings(o) {
   <div class="form-section"><h3>Words looked up in WortBar</h3><div class="form-box">
     <div class="form-row col"><span class="lbl">WortBar's spreadsheet link</span><textarea class="text" rows="2" id="lookupLink" spellcheck="false">${esc(st.lookupSheetLink)}</textarea></div></div>
     <div class="form-foot">The spreadsheet WortBar saves your lookups to. Its \u201Cwords i had to look up\u201D tab becomes a deck, so new lookups show up at the next sync. Leave empty to turn this off.</div></div>
-  <div class="form-section"><h3>Daily study</h3><div class="form-box">
+  <div class="form-section"><h3>Study</h3><div class="form-box">
     ${stepper('sessionSize', `Cards per study session: <b>${st.sessionSize}</b>`)}
-    ${stepper('newPerDay', `New words per day: <b>${st.newPerDay}</b>`)}
+    <div class="form-row small muted">Study now picks this many cards: due reviews first, then a random mix of words you haven't tried.</div>
     <div class="form-row col"><span>Target recall: <b>${Math.round(st.retention * 100)}%</b></span>
       <input type="range" id="retention" min="0.8" max="0.97" step="0.01" value="${st.retention}">
       <span class="small muted">Higher means more frequent reviews. 90% is the recommended FSRS default.</span></div>
@@ -549,9 +560,11 @@ function renderSettings(o) {
     ${de ? '' : '<div class="form-foot warn">To hear German, add a voice: Windows Settings → Time &amp; language → Speech → Manage voices → Add voices → Deutsch (Deutschland). Then restart KarteiKarte.</div>'}</div>
   <div class="form-section"><h3>Sync progress with your Mac and iPhone</h3><div class="form-box">
     ${folder ? `<div class="form-row"><span class="lbl">Folder</span><span class="small muted" title="${esc(folder)}">${esc(folder.split(/[\\/]/).pop())}</span></div>
-      <div class="form-row"><button class="btn danger" id="stopFolder">Stop syncing progress</button></div>`
-      : '<div class="form-row"><button class="btn" id="chooseFolder">Choose a folder…</button></div>'}</div>
-    <div class="form-foot">Pick the same iCloud Drive folder you chose on the Mac and iPhone (with iCloud for Windows, for example iCloud Drive › KarteiKarte). Review progress is merged card by card.</div></div>
+      ${store.progressSyncedAt ? `<div class="form-row"><span class="lbl">Last synced</span><span class="small muted">${relative(store.progressSyncedAt)}</span></div>` : ''}
+      <div class="form-row"><button class="btn" id="syncProgress">Sync progress now</button><button class="btn danger" id="stopFolder">Stop syncing progress</button></div>`
+      : '<div class="form-row"><button class="btn" id="chooseFolder">Choose a folder…</button></div>'}
+    ${store.progressSyncError ? `<div class="form-row small error">${esc(store.progressSyncError)}</div>${folder ? '<div class="form-row"><button class="btn" id="chooseFolder">Choose the folder again…</button></div>' : ''}` : ''}</div>
+    <div class="form-foot">Pick the same iCloud Drive folder you chose on the Mac and iPhone (with iCloud for Windows, for example iCloud Drive › KarteiKarte). Review progress is merged card by card a few seconds after you study, and whenever you open or close the app.</div></div>
   <div class="form-section"><h3>About</h3><div class="form-box">
     <div class="form-row"><span class="lbl">Version</span><span class="muted">${esc(info.title)}</span></div>
     <div class="form-row"><span class="lbl small ${upd.state === 'failed' ? 'error' : 'muted'}">${esc(updText)}</span>${updBtn}</div>
@@ -679,7 +692,7 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.screen) { player.setOption('keepScreenOn', t.dataset.screen === '1'); return; }
   if (t.dataset.step) {
     const k = t.dataset.step, d = +t.dataset.d;
-    const [lo, hi] = k === 'sessionSize' ? [5, 500] : [0, 200];
+    const [lo, hi] = [5, 500];
     store.set(k, Math.min(hi, Math.max(lo, store.settings[k] + d * 5)));
     return;
   }
@@ -714,8 +727,8 @@ document.addEventListener('click', async (e) => {
     }
     case 'confirmGo': { const fn = o.action; ui.overlays.pop(); fn(); render(); break; }
     case 'showBtn': reveal(o); break;
-    case 'keepGoing': o.limit += store.settings.sessionSize; refill(o); break;
-    case 'learnMore': o.extraNew += 10; o.limit = Math.max(o.limit, o.seen.size + 10); refill(o); break;
+    case 'studyMore': studyMore(o); break;
+    case 'practiseAgain': o.seen = new Map(); studyMore(o); break;
     case 'autoSpeak': store.set('autoSpeak', !store.settings.autoSpeak); break;
     case 'editSave': saveEdit(o); break;
     case 'importXLSX': {
@@ -724,8 +737,9 @@ document.addEventListener('click', async (e) => {
       if (r.error) o.importError = r.error; else { o.importError = null; store.importSheets(r.sheets); }
       render(); break;
     }
-    case 'chooseFolder': { const f = await api.sharedChoose(); if (f) { store.pullSharedProgress(); store.saveProgress(); } render(); break; }
-    case 'stopFolder': api.sharedClear(); render(); break;
+    case 'chooseFolder': if (await api.sharedChoose()) store.folderChanged(); break;
+    case 'syncProgress': store.syncProgress(); break;
+    case 'stopFolder': api.sharedClear(); store.folderChanged(); break;
     case 'lPlay': player.toggle(); break;
     case 'lBack': player.back(); break;
     case 'lSkip': player.skip(); break;
@@ -829,23 +843,30 @@ document.addEventListener('keydown', (e) => {
 // ───────────── Start-up: pull the sheet when the app opens or comes back, at most every 10 minutes ─────────────
 
 function autoSync() {
-  store.pullSharedProgress();
+  store.syncProgress();
   if (store.library.syncedAt && Date.now() - store.library.syncedAt < 600000) return;
   store.sync();
 }
+api.on('app:leaving', async () => { await store.syncProgress(); api.readyToLeave(); });
 api.on('app:focus', () => { auth = api.authStatus(); if (!info.snapshot) autoSync(); });
 render();
 setInterval(() => { if (!topOverlay() || topOverlay().type !== 'study') renderSidebar(); }, 60000);   // due counts change with time
 
-api.on('snapshot:run', (view) => {
+api.on('snapshot:run', async (view) => {
   const deck = store.allDecks().find((d) => d.kind === 'chapter') || store.allDecks()[0];
   if (deck) ui.selection = KK.deckID(deck);
   const verb = store.library.items.find((i) => i.type === KK.TYPE.verb && store.verbParts(i));
   if (view === 'study' && deck) { startStudy(deck); const o = topOverlay(); if (view === 'study' && o.current) reveal(o); }
   else if (view === 'drill' && deck) startStudy(store.allDecks()[0], 'Präteritum');
+  else if (view === 'drillAnswer') { startStudy({ kind: 'all', title: 'All words' }, 'Perfekt'); topOverlay().revealed = true; }
   else if (view === 'detail' && verb) openOverlay({ type: 'detail', itemID: verb.id });
   else if (view === 'tenses' && verb) openOverlay({ type: 'tenses', itemID: verb.id, selected: 'Perfekt' });
-  else if (view === 'settings') openOverlay({ type: 'settings' });
+  else if (view === 'tensesLong') {   // a reflexive verb with a preposition: the widest table
+    const v = store.library.items.find((i) => { const p = store.verbParts(i); return p && p.reflexive && p.preposition; }) || verb;
+    openOverlay({ type: 'tenses', itemID: v.id, selected: 'Futur II', highlight: 'du' });
+  } else if (view === 'done' && deck) { startStudy(deck); const o = topOverlay(); o.current = null; o.queue = []; o.reviewed = 20; }
+  else if (view === 'settings') { openOverlay({ type: 'settings' }); await store.syncProgress(); }
+  else if (view === 'leave' && deck) store.answer(store.session(deck, { size: 1 })[0], 3);
   else if (view === 'listen' && deck) { player.setOption('keepScreenOn', false); startListen(deck); }
   else if (view === 'listenWords' && deck) {   // Show words, part-way through a word (nothing is spoken)
     player.setOption('keepScreenOn', true); startListen(deck);
@@ -855,6 +876,7 @@ api.on('snapshot:run', (view) => {
   } else if (view === 'listenOptions' && deck) { startListen(deck); openOverlay({ type: 'listenOptions' }); }
   else if (view === 'edit' && verb) { openOverlay({ type: 'detail', itemID: verb.id }); openEdit(verb, topOverlay()); }
   render();
+  const scrollTo = document.querySelector('#syncProgress'); if (scrollTo) scrollTo.scrollIntoView({ block: 'center' });
   setTimeout(() => api.snapshotReady(), 300);
 });
 if (!info.snapshot) autoSync();

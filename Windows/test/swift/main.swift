@@ -16,12 +16,15 @@ struct Input: Decodable {
     var wiktionary: String?       // path to a wiktionary.json cache
     var verbs: [VocabItem]        // extra verb rows
     var progress: String          // a progress.json written by the JavaScript port
+    var english: [[String]]       // [translation, German infinitive, "slot" or ""]
+    var syncFolder: String        // holds a progress.json written by Windows; this side merges `macProgress` into it
+    var macProgress: String
     var fsrsPaths: [[Int]]
     var fsrsGaps: [Double]        // seconds after `due` at which the next answer is given
 }
 
-func tensesJSON(_ p: VerbParts) -> [[String: Any]] {
-    Conjugator.tenses(p).map { ["name": $0.name, "english": $0.english, "rows": $0.rows.map { [$0.pronoun, $0.form] }] }
+func tensesJSON(_ p: VerbParts, _ item: VocabItem) -> [[String: Any]] {
+    Conjugator.tenses(p, english: item.english).map { ["name": $0.name, "english": $0.english, "rows": $0.rows.map { [$0.pronoun, $0.form, $0.english] }] }
 }
 func partsJSON(_ p: VerbParts) -> [String: Any] {
     let d = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as! [String: Any]
@@ -55,16 +58,22 @@ let wiki = input.wiktionary.flatMap { try? Data(contentsOf: URL(fileURLWithPath:
 out["verbs"] = verbItems.map { item -> [String: Any] in
     var r: [String: Any] = ["id": item.id, "german": item.german, "forms": item.forms]
     if let p = Conjugator.parts(for: item) {
-        r["rule"] = ["parts": partsJSON(p), "tenses": tensesJSON(p)]
+        r["rule"] = ["parts": partsJSON(p), "tenses": tensesJSON(p, item), "heading": p.fullInfinitive]
         if let w = wiki[p.infinitive] {
             var q = p
             Conjugator.refine(&q, with: w)
-            r["wiki"] = ["parts": partsJSON(q), "tenses": tensesJSON(q)]
+            r["wiki"] = ["parts": partsJSON(q), "tenses": tensesJSON(q, item), "heading": q.fullInfinitive]
         }
     }
     return r
 }
 out["wiktionary"] = input.wikitext.map { WiktionaryVerbs.parse($0) }
+
+let names = ["Präsens", "Präteritum", "Perfekt", "Plusquamperfekt", "Futur I", "Futur II", "Konjunktiv I", "Konjunktiv II", "würde + Infinitiv", "Konjunktiv II Perfekt", "x"]
+out["englishForms"] = input.english.map { e -> [String] in
+    guard let v = EnglishVerb(translation: e[0], german: e[1], slot: e[2] == "slot") else { return [] }
+    return names.flatMap { n in (0...6).map { v.form(tense: n, person: $0) } } + (0..<3).map { v.command(person: $0) }
+}
 
 // 3. FSRS: answer paths without fuzz
 let f = FSRS(enableFuzz: false)
@@ -89,5 +98,10 @@ let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
 let progress = try dec.decode(ProgressFile.self, from: Data(input.progress.utf8))
 let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .sortedKeys
 out["progress"] = try JSONSerialization.jsonObject(with: enc.encode(progress))
+
+// 5. The Mac's own ProgressSync on a folder Windows wrote to.
+let mac = try dec.decode(ProgressFile.self, from: Data(input.macProgress.utf8))
+let merged = try ProgressSync.exchange(mac, folder: URL(fileURLWithPath: input.syncFolder))
+out["synced"] = try JSONSerialization.jsonObject(with: enc.encode(merged))
 
 try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]).write(to: URL(fileURLWithPath: args[2]))

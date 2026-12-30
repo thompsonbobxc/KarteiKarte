@@ -8,9 +8,8 @@ contextBridge.exposeInMainWorld('api', {
   save: (name, obj) => ipcRenderer.sendSync('file:save', name, obj),
   storeGet: (key) => ipcRenderer.sendSync('store:get', key),
   storeSet: (key, value) => ipcRenderer.send('store:set', key, value),
-  sharedHas: () => ipcRenderer.sendSync('shared:has'),
-  sharedLoad: () => ipcRenderer.sendSync('shared:load'),
-  sharedSave: (obj) => ipcRenderer.sendSync('shared:save', obj),
+  sharedRead: () => ipcRenderer.invoke('shared:read'),
+  sharedWrite: (obj, stamp) => ipcRenderer.invoke('shared:write', obj, stamp),
   sharedChoose: () => ipcRenderer.invoke('shared:choose'),
   sharedClear: () => ipcRenderer.send('shared:clear'),
   sharedName: () => ipcRenderer.sendSync('shared:name'),
@@ -27,9 +26,10 @@ contextBridge.exposeInMainWorld('api', {
   installUpdate: () => ipcRenderer.send('update:install'),
   updateState: () => ipcRenderer.sendSync('update:get'),
   keepAwake: (kind) => ipcRenderer.send('power:keepAwake', kind),   // 'display', 'app' or null
+  readyToLeave: () => ipcRenderer.send('app:readyToLeave'),
   snapshotReady: () => ipcRenderer.send('snapshot:ready'),
   on: (channel, fn) => {
-    const allowed = ['auth:state', 'update:state', 'app:focus', 'snapshot:run'];
+    const allowed = ['auth:state', 'update:state', 'app:focus', 'app:leaving', 'snapshot:run'];
     if (allowed.includes(channel)) ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },
 });

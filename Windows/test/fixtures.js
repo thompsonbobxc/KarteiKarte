@@ -43,7 +43,15 @@ const wortbar = { name: 'Words I had to look up', hidden: false, rows: [
   ['17/12/2026', 'das Glück haben', 'German', 'to be lucky', 'English', '', '', 'noun', '', '1'],
 ]};
 
+const translated = { name: 'B1 Chapter 32', hidden: false, rows: [
+  ['German', 'English', 'Type', 'Plural / Forms', 'Example', 'Example English', 'Notes'],
+  ['die Frage', 'question', 'Noun', 'die Fragen', 'Ich habe eine Frage.', 'I have a question.', ''],
+  ['sprechen', 'to speak', 'Verb', '', 'Ein anderer Satz.', 'Another sentence.', ''],
+  ['oft', 'often', 'Adverb', '', 'Ich lese oft.', 'I often read.', ''],
+  ['selten', 'rarely', 'Adverb', '', 'Selten.', '', ''],
+]};
 const sheets = [start, hidden, hidden2, chapter1, chapter2, nvv, template, notVocab];
+const paritySheets = sheets.concat(translated);
 const extra = [{ sheet: wortbar, spreadsheetID: 'WORTBAR' }];
 
 const verbRows = [
@@ -66,7 +74,10 @@ const verbRows = [
   ['zusammenhalten', 'zusammenhaltet · hielt zusammen · hat zusammengehalten'], ['sich überlegen', 'überlegt sich · überlegte sich · hat sich überlegt'],
   ['umgehen mit (+ Dat.)', 'geht um · ging um · ist umgegangen'], ['schwerfallen', 'fällt schwer · fiel schwer · ist schwergefallen'],
   ['aufhören', 'hört · hörte auf · hat aufgehört'], ['Ski fahren', 'fährt Ski · fuhr Ski · ist Ski gefahren'], ['anfangen', 'fängt an · fing an · hat angefangen'], ['bekommen', 'bekommt · bekam · hat bekommen'],
-].map(([german, forms]) => ({ id: german.toLowerCase().split(/\s+/).filter(Boolean).join(' '), german, english: 'x', type: 'Verb', forms, example: '', notes: '', chapters: ['c'] }));
+  ['sich vorstellen', 'stellt sich vor · stellte sich vor · hat sich vorgestellt', 'to imagine'], ['sich vorstellen', 'stellt sich vor · stellte sich vor · hat sich vorgestellt', 'to introduce oneself'],
+  ['sich merken', 'merkt sich · merkte sich · hat sich gemerkt', 'to remember'], ['sich etw. gönnen', 'gönnt sich · gönnte sich · hat sich gegönnt', 'to treat oneself to'],
+  ['sprechen über (+ Akk.)', 'spricht über · sprach über · hat gesprochen über', 'to talk about, to speak'], ['nachdenken über (+ Akk.)', 'denkt nach · dachte nach · hat nachgedacht', 'to think about'],
+].map(([german, forms, english]) => ({ id: german.toLowerCase().split(/\s+/).filter(Boolean).join(' '), german, english: english || 'x', type: 'Verb', forms, example: '', notes: '', chapters: ['c'] }));
 
 const wikitext = [
   `== sprechen ({{Sprache|Deutsch}}) ==
@@ -115,4 +126,20 @@ const wikitext = [
 }}`,
 ];
 
-module.exports = { sheets, extra, verbRows, wikitext, wortbar, chapter1 };
+// Translations that exercise every branch of EnglishVerb: [translation, German infinitive, slot]
+const englishVerbs = [
+  ['to talk about', 'sprechen', 'slot'], ['to last, to take (time)', 'dauern', ''], ['to have / show understanding', 'haben', ''], ['to no longer apply', 'entfallen', ''],
+  ['to deliberately ignore', 'x', ''], ['to apply for', 'bewerben', 'slot'], ['to rely on', 'verlassen', 'slot'], ['to wait and see', 'abwarten', ''], ['to be', 'sein', ''],
+  ["to change one's mind", 'x', ''], ['to enjoy oneself', 'amüsieren', ''], ['to lie', 'lügen', ''], ['to lie', 'liegen', ''], ['to lie to', 'belügen', 'slot'], ['to relay', 'x', ''],
+  ['to rewrite', 'x', ''], ['to withdraw', 'x', ''], ['to misunderstand', 'x', ''], ['to uphold', 'x', ''], ['to undo', 'x', ''], ['to carry', 'tragen', ''], ['to play', 'spielen', ''],
+  ['to stop', 'x', ''], ['to visit', 'x', ''], ['to travel', 'x', ''], ['to fix', 'x', ''], ['to watch', 'x', ''], ['to go', 'gehen', ''], ['to buzz', 'x', ''], ['to agree', 'x', ''],
+  ['can, to be able to', 'können', ''], ['must', 'müssen', ''], ['may', 'dürfen', ''], ['should', 'sollen', ''], ['would like', 'möchten', ''], ['to want', 'wollen', ''],
+  ['', 'x', ''], ['(rare)', 'x', ''], ['to', 'x', ''], ['...', 'x', ''], ['To Speak', 'x', ''], [' ; to run;to jog', 'x', ''], ['to and', 'x', ''], ['to constructor', 'x', ''], ['to y', 'x', ''], ['to pay (for)', 'x', 'slot'],
+].concat(('arise awake bear beat become begin bend bet bind bite bleed blow break breed bring broadcast build burst buy catch choose cling come cost creep cut deal dig do draw '
+  + 'drink drive eat fall feed feel fight find flee fly forbid forecast foresee forget forgive freeze get give grind grow hang have hear hide hit hold hurt keep kneel know lay lead leave '
+  + 'lend let light lose make mean meet overcome prove put quit read ride ring rise say see seek sell send set sew shake shine shoot show shrink shut sightsee sing sink sit sleep slide speak '
+  + 'speed spend spin split spread spring stand steal stick sting stink strike strive swear sweep swell swim swing take teach tear tell think throw understand upset wake wear weave weep win wind write '
+  + 'admit cancel commit compel control counsel enrol equip format fulfil label level model occur omit patrol permit prefer program rebel refer regret signal submit transfer unplug')
+  .split(' ').map((v) => ['to ' + v, 'x', '']));
+
+module.exports = { englishVerbs, paritySheets, sheets, extra, verbRows, wikitext, wortbar, chapter1 };

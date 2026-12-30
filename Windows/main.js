@@ -10,6 +10,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { readXLSX } = require('./src/xlsx.js');
+const { readShared, writeShared } = require('./src/shared.js');
 
 const REPO = 'thompsonbobxc/KarteiKarte';   // Windows releases are tagged win-vX.Y.Z (Mac ones mac-vX.Y.Z)
 const TITLE = `KarteiKarte for Windows ${app.getVersion()}`;
@@ -62,13 +63,8 @@ ipcMain.on('power:keepAwake', (_e, kind) => {
 });
 
 // The progress sync folder (e.g. iCloud Drive\KarteiKarte, shared with the Mac and iPhone).
-const sharedFile = () => (settings.syncFolder ? path.join(settings.syncFolder, 'progress.json') : null);
-ipcMain.on('shared:has', (e) => { e.returnValue = !!settings.syncFolder && fs.existsSync(settings.syncFolder); });
-ipcMain.on('shared:load', (e) => { const f = sharedFile(); e.returnValue = f ? readJSON(f) : null; });
-ipcMain.on('shared:save', (e, obj) => {
-  const f = sharedFile();
-  try { if (f) writeJSON(f, obj); e.returnValue = true; } catch (err) { console.error('shared save', err); e.returnValue = false; }
-});
+ipcMain.handle('shared:read', () => readShared(settings.syncFolder));
+ipcMain.handle('shared:write', (_e, obj, stamp) => (settings.syncFolder ? writeShared(settings.syncFolder, obj, stamp) : 'failed'));
 ipcMain.handle('shared:choose', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose the folder to sync progress through', properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths[0]) return null;
@@ -261,8 +257,29 @@ function createWindow() {
   win.on('page-title-updated', (e) => e.preventDefault());
   win.once('ready-to-show', () => { if (!SNAPSHOT) win.show(); });
   win.on('focus', () => win.webContents.send('app:focus'));
+  // Hand the latest reviews to the progress folder before the window goes away.
+  win.on('close', (e) => {
+    if (left || (SNAPSHOT && process.env.KK_SNAPSHOT_VIEW !== 'leave') || !settings.syncFolder) return;
+    e.preventDefault();
+    win.hide();
+    beforeLeaving().then(() => app.quit());
+  });
   win.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+
+let left = false, leaving = null;
+/** Asks the window to sync progress; carries on after 5 s if the folder doesn't answer. */
+function beforeLeaving() {
+  if (!leaving) {
+    leaving = new Promise((resolve) => {
+      if (!win || win.isDestroyed() || !settings.syncFolder) { resolve(); return; }
+      ipcMain.once('app:readyToLeave', () => resolve());
+      setTimeout(resolve, 5000);
+      win.webContents.send('app:leaving');
+    }).then(() => { left = true; });
+  }
+  return leaving;
 }
 
 function openExternal(url) { if (/^https:\/\//i.test(url)) shell.openExternal(url); }
@@ -319,10 +336,14 @@ async function installUpdate() {
     if (process.platform !== 'win32') throw new Error('Updates install on Windows only.');
     const file = path.join(os.tmpdir(), `KarteiKarte-Windows-Setup-${version}.exe`);
     fs.writeFileSync(file, buf);
+    await beforeLeaving();   // the installer closes the app
     // /S = silent install for the current user; --force-run starts KarteiKarte again afterwards.
     spawn(file, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
     setTimeout(() => app.quit(), 300);
-  } catch (e) { setUpdate('failed', { message: String(e.message || e), version, asset }); }
+  } catch (e) {
+    left = false; leaving = null;   // staying open after all
+    setUpdate('failed', { message: String(e.message || e), version, asset });
+  }
 }
 ipcMain.on('update:check', () => checkForUpdate(true));
 ipcMain.on('update:install', () => installUpdate());
@@ -343,10 +364,11 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.on('window-all-closed', () => app.quit());
 
 // ───────────── Testing aid ─────────────
-// KK_SNAPSHOT=1 KK_SNAPSHOT_OUT=out.png KK_SNAPSHOT_VIEW=deck|study|detail|tenses|settings|listen KK_DATA=<folder> electron .
+// KK_SNAPSHOT=1 KK_SNAPSHOT_OUT=out.png KK_SNAPSHOT_VIEW=deck|study|done|drill|drillAnswer|detail|edit|tenses|tensesLong|settings|listen|leave KK_DATA=<folder> electron .
 function runSnapshot() {
   const out = process.env.KK_SNAPSHOT_OUT || path.join(os.tmpdir(), 'karteikarte-snapshot.png');
   ipcMain.once('snapshot:ready', async () => {
+    if (process.env.KK_SNAPSHOT_VIEW === 'leave') { app.quit(); return; }   // answers a card, then quits the normal way
     await new Promise((r) => setTimeout(r, 400));
     const img = await win.webContents.capturePage();
     fs.writeFileSync(out, img.toPNG());

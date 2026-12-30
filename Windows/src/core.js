@@ -287,7 +287,20 @@
     mine.updatedAt = Math.max(mine.updatedAt, other.updatedAt);
     return mine;
   }
-  const sameCards = (a, b) => JSON.stringify(progressToJSON({ cards: a, updatedAt: 0 }).cards) === JSON.stringify(progressToJSON({ cards: b, updatedAt: 0 }).cards);
+  /** Does `mine` hold reviews that `other` hasn't seen? Files store whole seconds, so compare those. */
+  function hasNews(mine, other) {
+    const second = (c) => Math.floor((c.lastReview ?? DISTANT_PAST) / 1000);
+    return Object.entries(mine.cards).some(([k, c]) => !other.cards[k] || second(c) > second(other.cards[k]));
+  }
+  /** A progress file from another device, or null if it isn't a complete one (the Mac decodes it as strictly). */
+  function strictProgress(o) {
+    const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+    const isDate = (x) => typeof x === 'string' && parseDate(x) != null;
+    const okCard = (c) => isObj(c) && ['new', 'learning', 'review', 'relearning'].includes(c.phase) && isDate(c.due)
+      && ['stability', 'difficulty', 'step', 'reps', 'lapses'].every((k) => typeof c[k] === 'number')
+      && ['lastReview', 'introduced'].every((k) => c[k] == null || isDate(c[k]));
+    return isObj(o) && isObj(o.cards) && isDate(o.updatedAt) && Object.values(o.cards).every(okCard) ? progressFromJSON(o) : null;
+  }
 
   // ───────────── SheetImporter.swift ─────────────
 
@@ -303,6 +316,8 @@
   const exportURL = (id) => `https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`;
 
   function standardKey(t) {
+    // Before "example" and "english"/"translation", which it also matches.
+    if ((t.includes('example') || t.includes('beispiel')) && (t.includes('english') || t.includes('translation'))) return 'exampleEnglish';
     if (t.startsWith('german') || t === 'deutsch') return 'german';
     if (t.startsWith('english') || t.startsWith('translation')) return 'english';
     if (t.startsWith('type') || t.includes('word type')) return 'type';
@@ -334,7 +349,7 @@
   }
 
   function makeItem(fields) {
-    return Object.assign({ id: itemKey(fields.german), forms: '', example: '', notes: '', meaning: null, source: null, chapters: [] }, fields);
+    return Object.assign({ id: itemKey(fields.german), forms: '', example: '', notes: '', meaning: null, exampleEnglish: null, source: null, chapters: [] }, fields);
   }
 
   function itemFromRow(lay, row) {
@@ -344,7 +359,7 @@
       const de = v('german'), en = v('english');
       if (!de || !en) return null;
       return makeItem({ german: de, english: en, type: wordType(v('type')), forms: v('forms'), example: v('example'),
-        notes: v('notes'), meaning: v('meaning') || null });
+        notes: v('notes'), meaning: v('meaning') || null, exampleEnglish: v('exampleEnglish') || null });
     }
     const from = v('from').toLowerCase();
     const fromGerman = from.startsWith('german') || from === 'de';
@@ -366,7 +381,7 @@
     }
     if (type === TYPE.verb && !forms) forms = verbFormsFromWortBar(grammar, de);
     return makeItem({ german: de, english: en, type, forms, example: v('example'), notes: v('notes') || grammar,
-      meaning: v('meaning') || null });
+      meaning: v('meaning') || null, exampleEnglish: v('exampleEnglish') || null });
   }
 
   /** WortBar writes "laufen: lief, ist gelaufen"; the sheet wants "er-form · Präteritum · Perfekt". */
@@ -408,7 +423,8 @@
         const e = byKey.get(item.id);
         if (e) {
           if (!e.chapters.includes(name)) e.chapters.push(name);
-          if (!e.example) e.example = item.example;
+          if (!e.example) { e.example = item.example; e.exampleEnglish = item.exampleEnglish; }
+          else if (e.exampleEnglish == null && e.example === item.example) e.exampleEnglish = item.exampleEnglish;
           if (!e.forms) e.forms = item.forms;
           if (e.meaning == null) e.meaning = item.meaning;
         } else {
@@ -431,6 +447,7 @@
       items: lib.items.map((it) => {
         const o = { id: it.id, german: it.german, english: it.english, type: it.type, forms: it.forms, example: it.example, notes: it.notes };
         if (it.meaning != null) o.meaning = it.meaning;
+        if (it.exampleEnglish != null) o.exampleEnglish = it.exampleEnglish;
         if (it.source) o.source = { spreadsheet: it.source.spreadsheet, tab: it.source.tab };
         o.chapters = it.chapters;
         return o;
@@ -443,7 +460,7 @@
     if (!o || !Array.isArray(o.items)) return { items: [], chapters: [], syncedAt: null };
     return {
       items: o.items.map((it) => makeItem({ id: it.id, german: it.german || '', english: it.english || '', type: wordType(it.type || ''),
-        forms: it.forms || '', example: it.example || '', notes: it.notes || '', meaning: it.meaning ?? null,
+        forms: it.forms || '', example: it.example || '', notes: it.notes || '', meaning: it.meaning ?? null, exampleEnglish: it.exampleEnglish ?? null,
         source: it.source || null, chapters: it.chapters || [] })),
       chapters: o.chapters || [],
       syncedAt: parseDate(o.syncedAt),
@@ -530,6 +547,11 @@
 
   const PRONOUNS = ['ich', 'du', 'er/sie/es', 'wir', 'ihr', 'sie/Sie'];
   const REFLEXIVE = ['mich', 'dich', 'sich', 'uns', 'euch', 'sich'];
+  const REFLEXIVE_DATIVE = ['mir', 'dir', 'sich', 'uns', 'euch', 'sich'];
+  /** Verbs whose "sich" is dative: ich merke mir etwas. */
+  const DATIVE_REFLEXIVES = new Set(['abgewöhnen', 'aneignen', 'angewöhnen', 'anhören', 'anschauen', 'ansehen', 'ausdenken', 'aussuchen',
+    'besorgen', 'einbilden', 'einprägen', 'erhoffen', 'ersparen', 'gönnen', 'leisten', 'merken', 'sparen', 'überlegen', 'verschaffen',
+    'vornehmen', 'wünschen', 'zulegen', 'zuziehen']);
   const PREPOSITIONS = new Set(['aus', 'in', 'zu', 'nach', 'über', 'für', 'auf', 'mit', 'um', 'von', 'an',
     'vor', 'bei', 'gegen', 'unter', 'zwischen', 'durch', 'ohne', 'bis', 'seit']);
   const OBJECT_WORDS = ['sich', 'es', 'jdn.', 'jdm.', 'etw.', 'etwas', 'jemanden', 'jemandem'];
@@ -660,14 +682,24 @@
     if (particle && er.length === 1 && erFinite.toLowerCase().startsWith(particle)) erFinite = dropFirstChars(erFinite, chars(particle).length);
     const base = particle ? dropFirstChars(verb, chars(particle).length) : verb;
     const aux = ['ist', 'sind', 'bin'].includes(perf[0]) ? 'sein' : 'haben';
-    const p = { infinitive: verb, baseInfinitive: base, particle, complement, reflexive, preposition: prep,
+    const p = { infinitive: verb, baseInfinitive: base, particle, complement, reflexive, reflexiveDative: false, preposition: prep,
       presIch: '', presDu: '', presEr: erFinite, pretIch: pret[0], k2Ich: '', impDu: '',
       participle: perf[perf.length - 1], auxiliary: aux, fromWiktionary: false };
+    // "sich vorstellen" is dative when it means "to imagine", accusative for "to introduce oneself".
+    p.reflexiveDative = reflexive && (DATIVE_REFLEXIVES.has(verb) || (verb === 'vorstellen' && firstMeaning(item.english).includes('imagine')));
     fillByRule(p);
     return p;
   }
 
   const displayInfinitive = (p) => [p.reflexive ? 'sich' : null, p.complement, p.infinitive].filter((x) => x != null).join(' ');
+
+  /** The heading with its preposition and case: "sprechen über (+ Akk.)". */
+  const fullInfinitive = (p) => [displayInfinitive(p), p.preposition].filter((x) => x != null).join(' ');
+  /** The preposition as it stands in a table row, with … for its object: "über …". */
+  function prepositionSlot(p) {
+    const words = splitNE((p.preposition || '').replace(/\(.*?\)/g, ''), ' ');
+    return words.length ? words.join('/') + ' …' : null;
+  }
 
   /** Apply de.wiktionary.org's "Deutsch Verb Übersicht" fields (Conjugator.refine). */
   function refine(p, w) {
@@ -719,8 +751,12 @@
     return [p, p + (sibilant || dental ? 'est' : 'st'), p, p + 'en', p + (dental ? 'et' : 't'), p + 'en'];
   }
 
-  /** Every tense table for a verb: [{ name, english, rows: [{ pronoun, form }] }] (Conjugator.tenses). */
-  function tenses(p) {
+  /**
+   * Every tense table for a verb: [{ name, english, rows: [{ pronoun, form, english }] }] (Conjugator.tenses).
+   * With the word's translation ("to talk about") each row also gets its English.
+   */
+  function tenses(p, translation = '') {
+    const slot = prepositionSlot(p), refl = p.reflexiveDative ? REFLEXIVE_DATIVE : REFLEXIVE;
     const base = p.baseInfinitive, st = stem(base), special = irregular(base);
     const isModal = !!special && special.impDu === '';
     const needsE = st.endsWith('t') || st.endsWith('d') || needsLinkingE(st);
@@ -735,8 +771,8 @@
     const auxK2 = isSein ? ['wäre', 'wärst', 'wäre', 'wären', 'wärt', 'wären'] : ['hätte', 'hättest', 'hätte', 'hätten', 'hättet', 'hätten'];
     const werden = ['werde', 'wirst', 'wird', 'werden', 'werdet', 'werden'];
     const wuerde = ['würde', 'würdest', 'würde', 'würden', 'würdet', 'würden'];
-    const simple = (finite) => finite.map((f, i) => ({ pronoun: PRONOUNS[i], form: join([f, p.reflexive ? REFLEXIVE[i] : null, p.complement, p.particle]) }));
-    const compound = (aux, tail) => aux.map((a, i) => ({ pronoun: PRONOUNS[i], form: join([a, p.reflexive ? REFLEXIVE[i] : null, p.complement, tail]) }));
+    const simple = (finite) => finite.map((f, i) => ({ pronoun: PRONOUNS[i], form: join([f, p.reflexive ? refl[i] : null, slot, p.complement, p.particle]) }));
+    const compound = (aux, tail) => aux.map((a, i) => ({ pronoun: PRONOUNS[i], form: join([a, p.reflexive ? refl[i] : null, slot, p.complement, tail]) }));
     const T = (name, rows) => ({ name, english: tenseEnglish(name), rows });
     const out = [
       T('Präsens', simple(present)),
@@ -752,14 +788,148 @@
     ];
     if (!isModal) {
       const sie = base === 'sein' ? 'seien' : base;
-      const imp = (verb, subject, refl) => join([capitalizedFirst(verb), subject, p.reflexive ? refl : null, p.complement, p.particle]) + '!';
+      const imp = (verb, subject, sich) => join([capitalizedFirst(verb), subject, p.reflexive ? sich : null, slot, p.complement, p.particle]) + '!';
       out.push(T('Imperativ', [
-        { pronoun: 'du', form: imp(p.impDu, null, 'dich') },
+        { pronoun: 'du', form: imp(p.impDu, null, refl[1]) },
         { pronoun: 'ihr', form: imp(present[4], null, 'euch') },
         { pronoun: 'Sie', form: imp(sie, 'Sie', 'sich') },
       ]));
     }
+    const en = EnglishVerb.from(translation, p.infinitive, slot != null);
+    for (const t of out) t.rows.forEach((row, i) => { row.english = !en ? '' : t.name === 'Imperativ' ? en.command(i) : en.form(t.name, i); });
     return out;
+  }
+
+  // ───────────── EnglishVerbs.swift ("ich habe gesprochen" → "I have spoken") ─────────────
+
+  const EN_SUBJECTS = ['I', 'you', 'he/she/it', 'we', 'you all', 'they/you'];
+  const EN_REFLEXIVES = ['myself', 'yourself', 'him-/herself', 'ourselves', 'yourselves', 'themselves'];
+  const EN_POSSESSIVES = ['my', 'your', 'his/her', 'our', 'your', 'their'];
+  const LY_VERBS = new Set(['apply', 'rely', 'reply', 'supply', 'fly', 'multiply', 'imply', 'comply']);
+  /** Longer verbs that double their last letter (British spelling, like the rest of the sheet). */
+  const EN_DOUBLING = new Set(('admit cancel commit compel control counsel enrol equip format fulfil label level model occur omit patrol permit prefer program rebel refer regret signal submit transfer travel unplug').split(' '));
+  const EN_IRREGULAR = new Map(`
+    arise arose arisen|awake awoke awoken|bear bore borne|beat beat beaten|become became become|begin began begun|bend bent bent
+    bet bet bet|bind bound bound|bite bit bitten|bleed bled bled|blow blew blown|break broke broken|breed bred bred|bring brought brought
+    broadcast broadcast broadcast|build built built|burst burst burst|buy bought bought|catch caught caught|choose chose chosen
+    cling clung clung|come came come|cost cost cost|creep crept crept|cut cut cut|deal dealt dealt|dig dug dug|do did done
+    draw drew drawn|drink drank drunk|drive drove driven|eat ate eaten|fall fell fallen|feed fed fed|feel felt felt|fight fought fought
+    find found found|flee fled fled|fly flew flown|forbid forbade forbidden|forecast forecast forecast|foresee foresaw foreseen
+    forget forgot forgotten|forgive forgave forgiven|freeze froze frozen|get got got|give gave given|go went gone|grind ground ground
+    grow grew grown|hang hung hung|have had had|hear heard heard|hide hid hidden|hit hit hit|hold held held|hurt hurt hurt|keep kept kept
+    kneel knelt knelt|know knew known|lay laid laid|lead led led|leave left left|lend lent lent|let let let|lie lay lain|light lit lit
+    lose lost lost|make made made|mean meant meant|meet met met|overcome overcame overcome|pay paid paid|prove proved proven|put put put
+    quit quit quit|read read read|ride rode ridden|ring rang rung|rise rose risen|run ran run|say said said|see saw seen|seek sought sought
+    sell sold sold|send sent sent|set set set|sew sewed sewn|shake shook shaken|shine shone shone|shoot shot shot|show showed shown
+    shrink shrank shrunk|shut shut shut|sightsee sightsaw sightseen|sing sang sung|sink sank sunk|sit sat sat|sleep slept slept
+    slide slid slid|speak spoke spoken|speed sped sped|spend spent spent|spin spun spun|split split split|spread spread spread
+    spring sprang sprung|stand stood stood|steal stole stolen|stick stuck stuck|sting stung stung|stink stank stunk|strike struck struck
+    strive strove striven|swear swore sworn|sweep swept swept|swell swelled swollen|swim swam swum|swing swung swung|take took taken
+    teach taught taught|tear tore torn|tell told told|think thought thought|throw threw thrown|understand understood understood
+    upset upset upset|wake woke woken|wear wore worn|weave wove woven|weep wept wept|win won won|wind wound wound|write wrote written
+  `.split(/[|\n]/).map((e) => splitNE(e, ' ')).filter((w) => w.length === 3).map((w) => [w[0], { past: w[1], participle: w[2] }]));
+
+  /** "to last, to take (time)" → "last"; "to have / show understanding" → "have understanding". */
+  function firstMeaning(s) {
+    const first = s.replace(/\([^)]*\)/g, ' ').split(/[,;]/).map(trimWS).find((x) => x) || '';
+    const words = splitNE(first.replace(/\s*\/\s*\S+/g, ''), ' ');
+    return (words.length && words[0].toLowerCase() === 'to' ? words.slice(1) : words).join(' ');
+  }
+
+  /** "carr" for "carry". */
+  function consonantY(v) {
+    const c = chars(v);
+    return c.length > 1 && c[c.length - 1] === 'y' && !'aeiou'.includes(c[c.length - 2]) ? v.slice(0, -1) : null;
+  }
+  function regularPast(v) {
+    if (v.endsWith('e')) return v + 'd';
+    const y = consonantY(v);
+    if (y != null) return y + 'ied';
+    const short = /^[^aeiou]*[aeiou][^aeiouwxy]$/.test(v);   // stop → stopped
+    return short || EN_DOUBLING.has(v) ? v + v[v.length - 1] + 'ed' : v + 'ed';
+  }
+
+  /** English for every form in a verb table, from the word's first meaning ("to talk, to chat" → "to talk"). */
+  class EnglishVerb {
+    /** null when the translation has no usable verb. `slot` stands for the object after a German preposition. */
+    static from(translation, german, slot = false) {
+      const e = new EnglishVerb();
+      e.german = german;
+      let phrase = firstMeaning(translation);
+      switch (german) {
+        case 'können':
+          phrase = 'be able to'; e.presentOverride = 'can'; e.pastOverride = 'could';
+          e.conditionalOverride = 'could'; e.conditionalPastOverride = 'could have'; break;
+        case 'müssen': phrase = 'have to'; break;
+        case 'dürfen': phrase = 'be allowed to'; break;
+        case 'sollen': phrase = 'be supposed to'; e.conditionalOverride = 'should'; e.conditionalPastOverride = 'should have'; break;
+        case 'möchten': phrase = 'want'; e.presentOverride = 'would like'; e.conditionalOverride = 'would like'; break;
+        default: break;
+      }
+      let words = splitNE(phrase, ' ');
+      e.adverb = null;
+      if (words[0] === 'no' && words.length > 2 && words[1] === 'longer') { e.adverb = 'no longer'; words = words.slice(2); }
+      else if (words.length > 1 && words[0].endsWith('ly') && !LY_VERBS.has(words[0])) { e.adverb = words[0]; words = words.slice(1); }
+      if (!words.length || !/^\p{L}/u.test(words[0])) return null;
+      e.verb = words[0];
+      words = words.slice(1);
+      e.second = null;
+      if (words.length > 1 && words[0] === 'and') { e.second = words[1]; words = words.slice(2); }
+      e.rest = words.concat(slot ? ['…'] : []).join(' ');
+      return e;
+    }
+
+    /** One row of a tense table; i counts ich, du, er/sie/es, wir, ihr, sie/Sie. */
+    form(tense, i) {
+      const s = EN_SUBJECTS[i];
+      if (!s) return '';
+      const have = i === 2 ? 'has' : 'have';
+      const full = (v, o) => (o ? `${s} ${o}` : join([s, this.adverb, v, this.restFor(i)]));
+      const compound = (aux, v) => join([s, aux, this.adverb, v, this.restFor(i)]);
+      switch (tense) {
+        case 'Präsens': return full(this.present(i), this.presentOverride);
+        case 'Präteritum': return full(this.past(i), this.pastOverride);
+        case 'Perfekt': return compound(have, this.participle);
+        case 'Plusquamperfekt': return compound('had', this.participle);
+        case 'Futur I': return compound('will', this.plain);
+        case 'Futur II': return compound('will have', this.participle);
+        case 'Konjunktiv I': return '(they say) ' + full(this.present(i), this.presentOverride);
+        case 'Konjunktiv II': return this.conditionalOverride ? `${s} ${this.conditionalOverride}` : compound('would', this.plain);
+        case 'würde + Infinitiv': return compound('would', this.plain);
+        case 'Konjunktiv II Perfekt': return this.conditionalPastOverride ? `${s} ${this.conditionalPastOverride}` : compound('would have', this.participle);
+        default: return '';
+      }
+    }
+    /** "Remember!" / "Enjoy yourselves!" for the du, ihr and Sie commands. */
+    command(i) { return capitalizedFirst(join([this.adverb, this.plain, this.restFor([1, 4, 1][Math.min(Math.max(i, 0), 2)])])) + '!'; }
+
+    restFor(i) {
+      return splitNE(this.rest, ' ').map((w) => (w === 'oneself' ? EN_REFLEXIVES[i] : w === "one's" ? EN_POSSESSIVES[i] : w)).join(' ');
+    }
+    both(f) { return [this.verb, this.second].filter((x) => x != null).map(f).join(' and '); }
+    get plain() { return this.both((v) => v); }
+    present(i) {
+      return this.both((v) => {
+        if (v === 'be') return ['am', 'are', 'is', 'are', 'are', 'are'][i];
+        if (i !== 2) return v;
+        if (v === 'have') return 'has';
+        const y = consonantY(v);
+        if (y != null) return y + 'ies';
+        return ['s', 'x', 'z', 'ch', 'sh', 'o'].some((x) => v.endsWith(x)) ? v + 'es' : v + 's';
+      });
+    }
+    past(i) { return this.both((v) => (v === 'be' ? (i === 0 || i === 2 ? 'was' : 'were') : (this.irregular(v) || { past: regularPast(v) }).past)); }
+    get participle() { return this.both((v) => (v === 'be' ? 'been' : (this.irregular(v) || { participle: regularPast(v) }).participle)); }
+    irregular(v) {
+      if (v === 'lie' && this.german.endsWith('lügen')) return null;   // to tell a lie: lied
+      if (EN_IRREGULAR.has(v)) return EN_IRREGULAR.get(v);
+      if (v === 'relay') return null;
+      for (const p of ['re', 'over', 'under', 'out', 'mis', 'un', 'with', 'up']) {
+        const f = v.startsWith(p) && EN_IRREGULAR.get(v.slice(p.length));
+        if (f) return { past: p + f.past, participle: p + f.participle };
+      }
+      return null;
+    }
   }
 
   // Wiktionary (WiktionaryVerbs)
@@ -872,7 +1042,7 @@
       const { store, deck } = this;
       if (!store || !deck) return [];
       const all = store.items(deck);
-      if (this.orderBy === 'list') return all;
+      if (this.orderBy === 'list') return all.slice();   // rate() inserts words; the store keeps its own list
       if (this.orderBy === 'shuffled') {
         const a = all.slice();
         for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.io.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -1001,13 +1171,21 @@
     notShared: 'Sign in with Google (Settings) to load your private sheet.',
     notFromSheet: "This word came from an imported file, so it can't be saved back. Sync with Google Sheets first.",
     notSignedIn: 'Sign in with Google in Settings to edit words.',
+    sync: {
+      noAccess: "KarteiKarte can't open the progress folder any more. Choose it again.",
+      notDownloaded: "iCloud hasn't downloaded the shared progress yet. Check your internet connection and try again.",
+      unreadable: "The shared progress file couldn't be read, so nothing was changed in it.",
+      failed: "Couldn't save to the progress folder. KarteiKarte will try again.",
+    },
     rowNotFound: (tab) => `Couldn't find this word in the \u201C${tab}\u201D tab any more. Sync and try again.`,
   };
 
   /**
    * The app's state. `io` connects it to the outside world:
    *   load(name) / save(name, obj)        JSON files in the app's data folder
-   *   loadShared() / saveShared(obj)      progress.json in the sync folder (null when none is set)
+   *   hasShared()                         is a progress sync folder set?
+   *   readShared() → { state: 'ok'|'missing'|'noAccess'|'notDownloaded'|'unreadable', data, stamp }
+   *   writeShared(obj, stamp) → 'ok'|'changed'|'failed'   ('changed': the file is no longer the one that was read)
    *   http(method, url, { headers, body }) → { status, text }
    *   token() → access token or null      (Google sign-in)
    *   settings: { get(key), set(key, value) }
@@ -1023,7 +1201,7 @@
       this.settings = {
         sheetLink: get('sheetLink', (io.defaults && io.defaults.sheetLink) || ''),
         lookupSheetLink: get('lookupSheetLink', (io.defaults && io.defaults.lookupSheetLink) || ''),
-        newPerDay: get('newPerDay', 20), sessionSize: get('sessionSize', 20), retention: get('retention', 0.9),
+        sessionSize: get('sessionSize', 20), retention: get('retention', 0.9),
         directions: get('directions', DIRECTIONS.slice()), autoSpeak: get('autoSpeak', false), fourButtons: get('fourButtons', true),
       };
       if (!Array.isArray(this.settings.directions) || !this.settings.directions.some((d) => DIRECTIONS.includes(d))) this.settings.directions = DIRECTIONS.slice();
@@ -1033,13 +1211,16 @@
       this.wiktionary = io.load('wiktionary.json') || {};
       this.progress = progressFromJSON(io.load('progress.json'));
       this.partsCache = new Map();
+      // The sidebar asks for every deck's words and counts on each redraw, so both are kept until something changes.
+      this.itemsCache = new Map(); this.statsCache = new Map();
+      this.progressSyncedAt = null; this.progressSyncError = null;
+      this.random = io.random || Math.random;
       this.reindex();
-      this.pullSharedProgress();
     }
 
     on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
     changed() { for (const fn of this.listeners) fn(); }
-    set(key, value) { this.settings[key] = value; this.io.settings.set(key, value); this.changed(); }
+    set(key, value) { this.settings[key] = value; this.io.settings.set(key, value); this.statsCache.clear(); this.changed(); }
     get fsrs() { return new FSRS({ desiredRetention: this.settings.retention }); }
     reindex() { this.index = new Map(); for (const it of this.library.items) if (!this.index.has(it.id)) this.index.set(it.id, it); }
     item(id) { return this.index.get(id) || null; }
@@ -1055,14 +1236,18 @@
       };
     }
     subdecks(chapter) {
-      const present = new Set(this.library.items.filter((i) => i.chapters.includes(chapter)).map((i) => i.type));
+      const present = new Set(this.items({ kind: 'chapter', chapter }).map((i) => i.type));
       return WORD_TYPES.filter((t) => present.has(t.raw)).map((t) => ({ kind: 'chapterType', chapter, type: t.raw, title: t.plural }));
     }
     allDecks() {
       const d = this.decks();
       return d.overview.concat(d.levels, d.chapters, d.types, ...d.chapters.map((c) => this.subdecks(c.chapter)));
     }
-    items(deck) { return this.library.items.filter((i) => deckContains(deck, i)); }
+    items(deck) {
+      const key = deckID(deck);
+      if (!this.itemsCache.has(key)) this.itemsCache.set(key, this.library.items.filter((i) => deckContains(deck, i)));
+      return this.itemsCache.get(key);
+    }
     state(id) { return this.progress.cards[cardKey(id)] || newCard(); }
 
     cards(deck, tense = null) {
@@ -1075,37 +1260,62 @@
     }
     verbCount(deck) { return this.items(deck).filter((i) => i.type === TYPE.verb).length; }
 
-    get newIntroducedToday() {
-      const d = new Date(this.now()); d.setHours(0, 0, 0, 0);
-      const start = d.getTime();
-      return Object.values(this.progress.cards).filter((c) => (c.introduced ?? DISTANT_PAST) >= start).length;
-    }
-    get newRemainingToday() { return Math.max(0, this.settings.newPerDay - this.newIntroducedToday); }
-
+    /** toReview: cards waiting for you, never tried or due again. */
     stats(deck, tense = null, now = this.now()) {
-      const s = { due: 0, new: 0, learned: 0, total: 0 };
+      const key = deckID(deck) + '|' + (tense || ''), kept = this.statsCache.get(key);
+      // Cards come due as time passes, so counts are only good for a little while.
+      if (kept && Math.abs(now - kept.at) < 15000) return kept.stats;
+      const s = { due: 0, new: 0, learned: 0, total: 0, toReview: 0 };
       for (const id of this.cards(deck, tense)) {
         const st = this.state(id);
         s.total++;
         if (st.phase === 'new') s.new++; else { s.learned++; if (st.due <= now) s.due++; }
       }
+      s.toReview = s.due + s.new;
+      this.statsCache.set(key, { stats: s, at: now });
       return s;
     }
 
-    /** Everything due (oldest first), then new cards up to today's limit, German→English first. */
-    queue(deck, tense = null, now = this.now(), extraNew = 0) {
-      const due = [], fresh = [];
-      for (const id of this.cards(deck, tense)) {
-        const st = this.state(id);
-        if (st.phase === 'new') fresh.push(id); else if (st.due <= now) due.push([id, st.due]);
-      }
-      fresh.sort((a, b) => (a.direction === b.direction ? 0 : a.direction === 'de2en' ? -1 : 1));
-      return due.sort((a, b) => a[1] - b[1]).map((x) => x[0]).concat(fresh.slice(0, this.newRemainingToday + extraNew));
+    /** Is any side of this word untried or due? */
+    isToReview(item, now = this.now()) {
+      return this.settings.directions.some((d) => { const st = this.state(cardID(item.id, d)); return st.phase === 'new' || st.due <= now; });
     }
 
-    upcomingLearning(deck, tense = null, windowSec = 20 * 60, now = this.now()) {
-      return this.cards(deck, tense).map((id) => [id, this.state(id)])
-        .filter(([, s]) => (s.phase === 'learning' || s.phase === 'relearning') && s.due > now && s.due <= now + windowSec * 1000)
+    shuffled(list) {
+      const a = list.slice();
+      for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+      return a;
+    }
+
+    /**
+     * Cards for one study session, in random order: reviews that are due plus a random pick of cards never tried.
+     * When a lot is due, a quarter of the session still goes to new cards. With nothing due and nothing new,
+     * it picks learned cards to practise early. `excluding` is a Set or Map with card keys.
+     */
+    session(deck, { tense = null, size, excluding = new Set(), now = this.now() }) {
+      const due = [], fresh = [], freshLater = [], ahead = [];
+      for (const id of this.cards(deck, tense)) {
+        if (excluding.has(cardKey(id))) continue;
+        const st = this.state(id);
+        if (st.phase !== 'new') {
+          if (st.due <= now) due.push([id, st.due]); else ahead.push(id);
+        } else if (!tense && id.direction === 'en2de' && this.settings.directions.includes('de2en')) {
+          // English → German follows once German → English has been tried, and preferably not on the same day.
+          const first = cardID(id.item, 'de2en'), other = this.state(first);
+          if (other.phase === 'new' || excluding.has(cardKey(first))) continue;
+          if (other.lastReview != null && now - other.lastReview < 12 * 3600000) freshLater.push(id); else fresh.push(id);
+        } else fresh.push(id);
+      }
+      const untried = this.shuffled(fresh).concat(this.shuffled(freshLater));
+      const forNew = due.length ? Math.min(untried.length, Math.floor(size / 4)) : size;
+      const reviews = due.sort((a, b) => a[1] - b[1]).slice(0, size - Math.min(forNew, size)).map((x) => x[0]);
+      const picked = reviews.concat(untried.slice(0, size - reviews.length));
+      return picked.length ? this.shuffled(picked) : this.shuffled(ahead).slice(0, size);
+    }
+
+    /** Of these cards, the ones still in their learning steps, as [id, due], soonest first. */
+    learning(ids) {
+      return Array.from(ids, (id) => [id, this.state(id)]).filter(([, s]) => s.phase === 'learning' || s.phase === 'relearning')
         .map(([id, s]) => [id, s.due]).sort((a, b) => a[1] - b[1]);
     }
 
@@ -1119,7 +1329,7 @@
       this.partsCache.set(item.id, p);
       return p;
     }
-    conjugation(item) { const p = this.verbParts(item); return p ? tenses(p) : null; }
+    conjugation(item) { const p = this.verbParts(item); return p ? tenses(p, item.english) : null; }
 
     /** Retries up to twice after a 429 or 5xx, waiting for Retry-After (default 2 s, 1–30 s, times the attempt). */
     async fetchWiktionary(inf) {
@@ -1168,14 +1378,14 @@
       this.saveProgress();
       this.changed();
     }
-    resetItem(item) {
-      for (const k of Object.keys(this.progress.cards)) if (k.startsWith(item.id + '|')) delete this.progress.cards[k];
-      this.progress.updatedAt = this.now();
-      this.saveProgress(); this.changed();
-    }
-    resetDeck(deck) {
-      for (const id of this.cards(deck)) delete this.progress.cards[cardKey(id)];
-      this.progress.updatedAt = this.now();
+    /** Both cards of one word (and its tense drills) back to new. */
+    resetItem(item) { this.reset((k) => k.startsWith(item.id + '|')); }
+    resetDeck(deck) { const keys = new Set(this.cards(deck).map(cardKey)); this.reset((k) => keys.has(k)); }
+    /** A reset card is kept as "new, changed just now": deleting it would let the other device's copy bring it back. */
+    reset(matches) {
+      const now = this.now();
+      for (const k of Object.keys(this.progress.cards)) if (matches(k)) this.progress.cards[k] = Object.assign(newCard(), { lastReview: now });
+      this.progress.updatedAt = now;
       this.saveProgress(); this.changed();
     }
 
@@ -1229,7 +1439,7 @@
         }
         if (lookupError) msg += ' ' + lookupError;
         this.lastSyncMessage = msg;
-        this.pullSharedProgress();
+        this.syncProgress();
         this.enrichVerbs();
       } catch (e) {
         this.lastError = e.message || String(e);
@@ -1284,6 +1494,7 @@
         put('notes', neu.notes, old.notes, 'Notes');
       }
       put('example', neu.example, old.example, 'Example');
+      put('exampleEnglish', neu.exampleEnglish || '', old.exampleEnglish || '', 'Example English');
       put('meaning', neu.meaning || '', old.meaning || '', 'Bedeutung');
       if (cells.length) {
         const w = await this.io.http('POST', writeURL(src.spreadsheet), {
@@ -1319,39 +1530,74 @@
 
     apply(lib) {
       this.library = lib;
-      this.partsCache.clear();
+      this.partsCache.clear(); this.itemsCache.clear(); this.statsCache.clear();
       this.reindex();
       this.io.save('library.json', libraryToJSON(lib));
       this.changed();
     }
 
     // Progress shared through a folder (iCloud for Windows, OneDrive…)
-    pullSharedProgress() {
-      const remote = this.io.loadShared && this.io.loadShared();
-      if (!remote) return;
-      const before = JSON.stringify(progressToJSON(this.progress).cards);
-      mergeProgress(this.progress, progressFromJSON(remote));
-      if (JSON.stringify(progressToJSON(this.progress).cards) !== before) { this.io.save('progress.json', progressToJSON(this.progress)); this.changed(); }
+    /** Exchange review progress with the shared folder now. One exchange at a time; never rejects. */
+    syncProgress() {
+      clearTimeout(this.sharedPush);
+      this.exchanging = (this.exchanging || Promise.resolve()).then(() => this.syncOnce());
+      return this.exchanging;
     }
+    async syncOnce() {
+      if (!this.hasFolder) return;
+      let shared = null, error = null;
+      try { shared = await this.exchange(); } catch (e) { error = e.message || String(e); }
+      if (!this.hasFolder) return;   // turned off meanwhile
+      if (shared) {
+        if (hasNews(shared, this.progress)) { mergeProgress(this.progress, shared); this.saveLocally(); }   // answers given meanwhile are newer and win
+        this.progressSyncedAt = this.now();
+      }
+      this.progressSyncError = error;
+      this.changed();
+    }
+    get hasFolder() { return !!(this.io.hasShared && this.io.hasShared()); }
+
+    /** Merges this device's progress with the folder's file, writes the result back if it adds anything, and returns it. */
+    async exchange() {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const mine = { cards: Object.assign({}, this.progress.cards), updatedAt: this.progress.updatedAt };
+        const r = await this.io.readShared();
+        let adds = true;
+        if (r.state === 'ok') {
+          // Never overwrite a file that can't be read: it may hold the other device's reviews.
+          const remote = strictProgress(r.data);
+          if (!remote) throw new Error(MESSAGES.sync.unreadable);
+          adds = hasNews(mine, remote);
+          mergeProgress(mine, remote);
+        } else if (r.state !== 'missing') throw new Error(MESSAGES.sync[r.state] || MESSAGES.sync.noAccess);
+        if (!adds) return mine;
+        const w = await this.io.writeShared(progressToJSON(mine), r.stamp ?? null);
+        if (w === 'ok') return mine;
+        if (w !== 'changed') break;   // 'changed': another device's version arrived while merging, so merge again
+      }
+      throw new Error(MESSAGES.sync.failed);
+    }
+
+    folderChanged() { clearTimeout(this.sharedPush); this.progressSyncedAt = null; this.progressSyncError = null; this.changed(); return this.syncProgress(); }
+
+    /** Every answer is saved on this device straight away; the shared folder follows a few seconds later. */
     saveProgress() {
-      this.io.save('progress.json', progressToJSON(this.progress));
-      if (!this.io.hasShared || !this.io.hasShared()) return;
-      const merged = { cards: Object.assign({}, this.progress.cards), updatedAt: this.progress.updatedAt };
-      const remote = this.io.loadShared();
-      if (remote) mergeProgress(merged, progressFromJSON(remote));
-      this.io.saveShared(progressToJSON(merged));
-      if (!sameCards(merged.cards, this.progress.cards)) { this.progress = merged; this.io.save('progress.json', progressToJSON(this.progress)); }
+      this.saveLocally();
+      if (!this.hasFolder) return;
+      clearTimeout(this.sharedPush);
+      this.sharedPush = setTimeout(() => this.syncProgress(), this.io.pushDelay ?? 4000);
     }
+    saveLocally() { this.statsCache.clear(); this.io.save('progress.json', progressToJSON(this.progress)); }
   }
 
   return {
     TYPE, WORD_TYPES, typeInfo, wordType, gender, itemKey, DIRECTIONS, directionShort, directionLabel, cardKey, cardID,
     levelOf, levels, deckID, deckContains, deckFullTitle,
     FSRS, RATINGS, RATING_LABEL, newCard, DISTANT_PAST, isoDate, parseDate,
-    cardFromJSON, cardToJSON, progressFromJSON, progressToJSON, mergeProgress,
+    cardFromJSON, cardToJSON, progressFromJSON, progressToJSON, mergeProgress, hasNews, strictProgress,
     spreadsheetID, sheetURL, exportURL, layout, itemFromRow, verbFormsFromWortBar, isLookupTabName, libraryFrom, libraryToJSON, libraryFromJSON,
     quoted, column, pathEscaped, fetchURL, tabsURL, valuesURL, writeURL, writeBody, parseSheets, APIError,
-    TENSES, tenseEnglish, PRONOUNS, verbParts, refine, tenses, displayInfinitive, WIKTIONARY_UA, wiktionaryURL, parseWiktionary,
+    TENSES, tenseEnglish, PRONOUNS, verbParts, refine, tenses, displayInfinitive, fullInfinitive, prepositionSlot, EnglishVerb, firstMeaning, WIKTIONARY_UA, wiktionaryURL, parseWiktionary,
     speakable, capitalizedFirst, Store, MESSAGES,
     LISTEN_MODES, LISTEN_ORDERS, LISTEN_SKIPS, listenSpeechRate, ListenPlayer,
   };

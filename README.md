@@ -54,8 +54,10 @@ then restart KarteiKarte.
 
 **Progress on Mac, iPhone and Windows:** install [iCloud for Windows](https://apps.microsoft.com/detail/9pktq5699m62)
 and turn on iCloud Drive. In KarteiKarte's Settings, under *Sync progress with your Mac and iPhone*, choose the same
-folder you picked on the Mac (for example *iCloud Drive › KarteiKarte*). Progress is merged card by card; the most
-recent review of each card wins.
+folder you picked on the Mac (for example *iCloud Drive › KarteiKarte*). Progress is merged card by card a
+few seconds after you study, and whenever you open or close the app; the most recent review of each card wins, and a
+reset counts as one. Settings shows when it last synced and has *Sync progress now*. If the shared file can't be read,
+Settings says so and the file is left alone.
 
 **Updates:** when a new Windows version is published, an **Update to KarteiKarte for Windows x.y.z** button appears at
 the bottom of the deck list (and under Settings → About). One click downloads it, checks it against the checksum GitHub

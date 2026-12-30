@@ -55,7 +55,8 @@ input, textarea, select { font: inherit; color: var(--text); }
 .deck-row .ico { width: 18px; text-align: center; color: var(--accent); flex: none; font-size: 13px; }
 .deck-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 10px; background: var(--accent-soft); color: var(--blue); font-variant-numeric: tabular-nums; }
-.count { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 22px; text-align: right; }
+.badge.fresh { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
+.done { font-size: 12px; font-weight: 700; color: var(--green); }
 .side-error { margin: 6px 8px; padding: 10px; border-radius: 8px; background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); font-size: 12.5px; }
 .side-error .btn { margin-top: 8px; font-size: 12.5px; padding: 5px 10px; }
 .side-foot { border-top: 1px solid var(--line); }
@@ -121,7 +122,7 @@ input, textarea, select { font: inherit; color: var(--text); }
 .card .mid { font-size: 26px; }
 .card .meaning { font-size: 24px; font-weight: 500; }
 .card .forms { font-size: 18px; color: var(--muted); }
-.card .example { font-style: italic; cursor: pointer; }
+.example { font-style: italic; cursor: pointer; }
 .card .notes { font-size: 13px; color: var(--muted); }
 .card .chapters { font-size: 11.5px; color: var(--faint); }
 .card .hint { font-size: 12px; color: var(--faint); margin-top: 6px; }
@@ -148,8 +149,11 @@ input, textarea, select { font: inherit; color: var(--text); }
 .table { border-collapse: collapse; margin-top: 6px; }
 .table td { padding: 4px 18px 4px 6px; font-size: 14.5px; }
 .table td:first-child { color: var(--muted); }
-.table td:last-child { font-weight: 550; }
-.table tr.hl td { background: var(--accent-soft); } .table tr.hl td:last-child { color: var(--accent); }
+.table td { white-space: nowrap; vertical-align: baseline; }
+.table td.de { font-weight: 550; } .table td.en { color: var(--muted); font-size: 13.5px; }
+.table.stacked tr { display: grid; grid-template-columns: 84px 1fr; padding: 3px 0; }
+.table.stacked td { white-space: normal; padding-top: 1px; padding-bottom: 1px; } .table.stacked td.en { grid-column: 2; }
+.table tr.hl td { background: var(--accent-soft); } .table tr.hl td.de { color: var(--accent); }
 .table-box { background: var(--card2); border-radius: 12px; padding: 12px 14px; text-align: left; }
 .table-title { font-weight: 600; margin-bottom: 4px; }
 
@@ -208,3 +212,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .confirm { padding: 22px; }
 .confirm h3 { margin: 0 0 8px; font-size: 16px; }
 .confirm .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+.example-en { font-size: 13.5px; color: var(--muted); margin-top: -4px; }
+.table.stacked tr.hl { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 6px; } .table.stacked tr.hl td { background: none; }

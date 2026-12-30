@@ -17,7 +17,7 @@ const MAC_DATA = process.env.KK_MAC_DATA || path.join(os.homedir(), 'Library', '
 let fails = 0, checks = 0;
 const sortKeys = (o) => (Array.isArray(o) ? o.map(sortKeys) : o && typeof o === 'object' ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, sortKeys(o[k])])) : o);
 const eq = (a, b) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
-const tablesJSON = (ts) => ts.map((t) => ({ name: t.name, english: t.english, rows: t.rows.map((r) => [r.pronoun, r.form]) }));
+const tablesJSON = (ts) => ts.map((t) => ({ name: t.name, english: t.english, rows: t.rows.map((r) => [r.pronoun, r.form, r.english]) }));
 function check(name, got, want) {
   checks++;
   if (eq(got, want)) return true;
@@ -63,8 +63,19 @@ if (!fs.existsSync(wiktionaryPath) && Object.keys(rawPages).length) {
   wiktionaryPath = path.join(CACHE, 'wiktionary-parsed.json');
   fs.writeFileSync(wiktionaryPath, JSON.stringify(parsed));
 }
+// Shared folder: Windows writes first (with a word it has just reset), then the Mac's ProgressSync merges its own file in.
+const syncFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'KarteiKarteParity-'));
+const at = (s) => Date.parse(s);
+const reviewed = (when, reps) => Object.assign(KK.newCard(), { phase: 'review', stability: 5.5, difficulty: 4.25, due: at(when) + 5 * 86400000, lastReview: at(when), introduced: at(when), reps });
+const winProgress = { cards: { 'reset|de2en': Object.assign(KK.newCard(), { lastReview: at('2026-12-20T10:00:00.900Z') }),
+  'both|de2en': reviewed('2026-12-10T10:00:00Z', 2), 'win|de2en': reviewed('2026-12-11T10:00:00Z', 3) }, updatedAt: at('2026-12-20T10:00:00Z') };
+const macProgress = { cards: { 'reset|de2en': reviewed('2026-12-19T10:00:00Z', 9), 'both|de2en': reviewed('2026-12-12T10:00:00Z', 4),
+  'mac|en2de': reviewed('2026-12-13T10:00:00Z', 5) }, updatedAt: at('2026-12-19T10:00:00Z') };
+fs.writeFileSync(path.join(syncFolder, 'progress.json'), JSON.stringify(KK.progressToJSON(winProgress)));
+
 const input = {
-  sheets: F.sheets, spreadsheetID: 'MAIN', extra: F.extra, wikitext: F.wikitext.concat(Object.values(rawPages)),
+  english: F.englishVerbs, syncFolder, macProgress: JSON.stringify(KK.progressToJSON(macProgress)),
+  sheets: F.paritySheets, spreadsheetID: 'MAIN', extra: F.extra, wikitext: F.wikitext.concat(Object.values(rawPages)),
   library: haveLibrary ? libraryPath : null, wiktionary: wiktionaryPath,
   verbs: F.verbRows, progress: progressJSON,
   fsrsPaths: [[3, 3, 3, 3, 3, 3, 3, 1, 3, 3], [1, 1, 3, 3, 4, 2, 2, 1, 1, 3], [4, 4, 4, 2, 1, 2, 3, 4], [2, 2, 2, 3, 3, 2, 1, 2, 3], [3, 1, 3, 3, 3, 4, 1, 4]],
@@ -76,7 +87,7 @@ execFileSync(bin, [inFile, outFile], { stdio: 'inherit' });
 const swift = JSON.parse(fs.readFileSync(outFile, 'utf8'));
 
 // 1. Sheet import
-const lib = KK.libraryFrom(F.sheets, 'MAIN', F.extra);
+const lib = KK.libraryFrom(F.paritySheets, 'MAIN', F.extra);
 const norm = (it) => KK.libraryToJSON({ items: [it], chapters: [] }).items[0];
 check('chapters', lib.chapters, swift.chapters);
 check('levels', KK.levels(lib), swift.levels);
@@ -89,22 +100,31 @@ const libItems = haveLibrary ? KK.libraryFromJSON(JSON.parse(fs.readFileSync(lib
 const wiki = (() => { try { return JSON.parse(fs.readFileSync(input.wiktionary, 'utf8')); } catch (e) { return {}; } })();
 const verbs = F.verbRows.map((r) => KK.libraryFromJSON({ items: [r] }).items[0]).concat(libItems);
 check('verb count', verbs.length, swift.verbs.length);
+let forms = 0, withEnglish = 0;
 let tables = 0, refined = 0, noParts = 0;
 verbs.forEach((item, i) => {
   const s = swift.verbs[i];
   const p = KK.verbParts(item);
   if (!check(`parts exist: ${item.german} | ${item.forms}`, !!p, !!s.rule) || !p) { if (!p) noParts++; return; }
   check(`parts: ${item.german}`, strip(p), s.rule.parts);
-  if (check(`tenses: ${item.german}`, tablesJSON(KK.tenses(p)), s.rule.tenses)) tables++;
+  if (check(`tenses: ${item.german}`, tablesJSON(KK.tenses(p, item.english)), s.rule.tenses)) tables++;
+  check(`heading: ${item.german}`, KK.fullInfinitive(p), s.rule.heading);
+  for (const t of KK.tenses(p, item.english)) for (const r of t.rows) { forms++; if (r.english) withEnglish++; }
   const w = wiki[p.infinitive];
   if (check(`has wiktionary: ${item.german}`, !!w, !!s.wiki) && w) {
     const q = KK.refine(JSON.parse(JSON.stringify(p)), w);
     check(`refined parts: ${item.german}`, strip(q), s.wiki.parts);
-    if (check(`refined tenses: ${item.german}`, tablesJSON(KK.tenses(q)), s.wiki.tenses)) refined++;
+    if (check(`refined tenses: ${item.german}`, tablesJSON(KK.tenses(q, item.english)), s.wiki.tenses)) refined++;
   }
 });
 let parsedPages = 0;
 input.wikitext.forEach((t, i) => { if (check('wiktionary parse ' + i, KK.parseWiktionary(t), swift.wiktionary[i])) parsedPages++; });
+
+const NAMES = KK.TENSES.slice(0, 10).map((t) => t.name).concat('x');
+F.englishVerbs.forEach(([tr, de, slot], i) => {
+  const v = KK.EnglishVerb.from(tr, de, slot === 'slot');
+  check(`English forms: ${tr} (${de})`, v ? NAMES.flatMap((n) => [0, 1, 2, 3, 4, 5, 6].map((k) => v.form(n, k))).concat([0, 1, 2].map((k) => v.command(k))) : [], swift.englishForms[i]);
+});
 
 // 3. FSRS
 input.fsrsPaths.forEach((pathR, pi) => {
@@ -128,7 +148,18 @@ check('progress.json round trip through Swift', sortKeys(JSON.parse(progressJSON
 const back = KK.progressFromJSON(swift.progress);
 check('progress.json read back', KK.progressToJSON(back), JSON.parse(progressJSON));
 
+// 5. Shared folder, both ways: the Mac took over Windows' reset and reviews, and Windows reads what the Mac wrote.
+const folderFile = JSON.parse(fs.readFileSync(path.join(syncFolder, 'progress.json'), 'utf8'));
+const wantSync = KK.progressToJSON(KK.mergeProgress(KK.progressFromJSON(KK.progressToJSON(winProgress)), KK.progressFromJSON(KK.progressToJSON(macProgress))));
+check('shared folder: the Mac merges the same way', swift.synced, wantSync);
+check('shared folder: file written by the Mac', folderFile, wantSync);
+check('shared folder: reset kept', [folderFile.cards['reset|de2en'].phase, folderFile.cards['both|de2en'].reps, Object.keys(folderFile.cards).length], ['new', 4, 4]);
+const readBack = KK.strictProgress(folderFile);
+check('shared folder: Windows accepts the Mac\'s file', !!readBack && !KK.hasNews(readBack, KK.progressFromJSON(wantSync)), true);
+fs.rmSync(syncFolder, { recursive: true, force: true });
+
 console.log(`\nWiktionary pages parsed identically: ${parsedPages} of ${input.wikitext.length}.`);
 console.log(`Verb tables identical: ${tables} rule-based, ${refined} refined with Wiktionary (of ${verbs.length} verb rows; ${libItems.length} from your library${haveLibrary ? '' : ' — library.json not found'}; ${noParts} without forms in both).`);
+console.log(`English compared for ${forms} forms (${withEnglish} have a translation) and ${F.englishVerbs.length} extra translations.`);
 console.log(fails ? `${fails} of ${checks} parity checks FAILED` : `All ${checks} parity checks passed.`);
 process.exit(fails ? 1 : 0);
