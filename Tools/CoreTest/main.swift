@@ -211,10 +211,10 @@ do {
     // Wiktionary describes the other verb of the same spelling: keep the sheet's forms.
     var u = Conjugator.parts(for: verb("sich überlegen", "überlegt sich · überlegte sich · hat sich überlegt"))!
     Conjugator.refine(&u, with: ["Präteritum_ich": "legte über", "Partizip II": "übergelegt"])
-    precondition(row(u, "Präteritum", 0) == "überlegte mich" && row(u, "Perfekt", 2) == "hat sich überlegt")
+    precondition(row(u, "Präteritum", 0) == "überlegte mir" && row(u, "Perfekt", 2) == "hat sich überlegt")
     var g = Conjugator.parts(for: verb("umgehen mit (+ Dat.)", "geht um · ging um · ist umgegangen"))!
     Conjugator.refine(&g, with: ["Präteritum_ich": "umging", "Partizip II": "umgangen"])
-    precondition(row(g, "Präteritum", 0) == "ging um" && row(g, "Perfekt", 0) == "bin umgegangen")
+    precondition(row(g, "Präteritum", 0) == "ging mit … um" && row(g, "Perfekt", 0) == "bin mit … umgegangen")
     print("Separable verbs OK")
 }
 
@@ -237,11 +237,144 @@ if let k = CommandLine.arguments.firstIndex(of: "--library"), CommandLine.argume
         for (key, tense, i) in [("Präsens_ich", "Präsens", 0), ("Präsens_du", "Präsens", 1), ("Präsens_er, sie, es", "Präsens", 2),
                                 ("Präteritum_ich", "Präteritum", 0), ("Konjunktiv II_ich", "Konjunktiv II", 0)] {
             guard let want = w[key]?.components(separatedBy: ",").first, let form = tables.first(where: { $0.name == tense })?.rows[i].form else { continue }
-            let skip = Set(["sich", "mich", "dich"] + (p.complement?.split(separator: " ").map(String.init) ?? []))
+            let skip = Set(["sich", "mich", "dich", "mir", "dir"] + [p.complement, p.prepositionSlot].compactMap { $0 }.flatMap { $0.split(separator: " ").map(String.init) })
             func bare(_ s: String) -> [String] { s.split(separator: " ").map(String.init).filter { !skip.contains($0) } }
             if bare(want) != bare(form) { wrong.append("\(item.german) \(key): \(form) / Wiktionary \(want)") }
         }
     }
     print("Library verbs: \(checked) compared with Wiktionary (\(separable) separable), sheet forms kept for \(kept)")
     print("Differences: \(wrong.count)"); wrong.forEach { print(" ", $0) }
+}
+
+// English beside each form, prepositions kept, and dative reflexives.
+do {
+    func tables(_ g: String, _ e: String, _ f: String) -> (String, Int) -> Tense.Row {
+        let item = SheetImporter.library(from: [XLSXSheet(name: "T", hidden: false, rows: [["German", "English", "Type", "Plural / Forms"], [g, e, "Verb", f]])]).items[0]
+        let t = Conjugator.tenses(Conjugator.parts(for: item)!, english: item.english)
+        return { name, i in t.first { $0.name == name }!.rows[i] }
+    }
+    func check(_ r: Tense.Row, _ de: String, _ en: String) { precondition(r.form == de && r.english == en, "\(r.form) | \(r.english)") }
+    let s = tables("sprechen über (+ Akk.)", "to talk about", "spricht über · sprach über · hat gesprochen über")
+    check(s("Präsens", 0), "spreche über …", "I talk about …")
+    check(s("Perfekt", 2), "hat über … gesprochen", "he/she/it has talked about …")
+    check(s("Futur I", 3), "werden über … sprechen", "we will talk about …")
+    let n = tables("nachdenken über (+ Akk.)", "to think about, to reflect on", "denkt nach · dachte nach · hat nachgedacht")
+    check(n("Präteritum", 1), "dachtest über … nach", "you thought about …")
+    let m = tables("sich merken", "to remember", "merkt sich · merkte sich · hat sich gemerkt")
+    check(m("Präsens", 0), "merke mir", "I remember")
+    check(m("Imperativ", 0), "Merk dir!", "Remember!")
+    let a = tables("sich amüsieren", "to enjoy oneself, to have fun", "amüsiert sich · amüsierte sich · hat sich amüsiert")
+    check(a("Perfekt", 5), "haben sich amüsiert", "they/you have enjoyed themselves")
+    check(a("Imperativ", 1), "Amüsiert euch!", "Enjoy yourselves!")
+    let k = tables("können", "can, to be able to", "kann · konnte · hat gekonnt")
+    check(k("Präsens", 2), "kann", "he/she/it can")
+    check(k("Futur I", 0), "werde können", "I will be able to")
+    let f = tables("sich freuen auf (+ Akk.)", "to look forward to", "freut sich auf · freute sich auf · hat sich gefreut auf")
+    check(f("Konjunktiv II Perfekt", 0), "hätte mich auf … gefreut", "I would have looked forward to …")
+    for (e, past, pp) in [("to stop", "stopped", "stopped"), ("to carry out", "carried out", "carried out"), ("to prefer", "preferred", "preferred"),
+                          ("to visit", "visited", "visited"), ("to rewrite", "rewrote", "rewritten"), ("to oversleep", "overslept", "overslept"),
+                          ("to open", "opened", "opened"), ("to play", "played", "played"), ("to found", "founded", "founded"), ("to wait and see", "waited and saw", "waited and seen"), ("to be", "was", "been")] {
+        let v = EnglishVerb(translation: e, german: "x")!
+        precondition(v.form(tense: "Präteritum", person: 0) == "I " + past && v.form(tense: "Perfekt", person: 0) == "I have " + pp, e)
+    }
+    print("English verb forms OK")
+}
+
+// "Example English" column, next to or instead of the older headers.
+do {
+    let lib = SheetImporter.library(from: [XLSXSheet(name: "T", hidden: false, rows: [
+        ["German", "English", "Type", "Plural / Forms", "Example", "Example English", "Notes"],
+        ["die Frage", "question", "Noun", "die Fragen", "Ich habe eine Frage.", "I have a question.", "note"]])])
+    let i = lib.items[0]
+    precondition(i.english == "question" && i.example == "Ich habe eine Frage." && i.exampleEnglish == "I have a question." && i.notes == "note")
+    print("Example translations OK")
+}
+
+// Study sessions and progress sync, with two "devices" sharing a folder.
+@MainActor func storeChecks() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("KarteiKarteTest-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let shared = tmp.appendingPathComponent("shared")
+    try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+    var suites: [String] = []
+    defer { suites.forEach { UserDefaults.standard.removePersistentDomain(forName: $0) } }
+    func device(_ n: String) -> Store {
+        let suite = "KarteiKarteTest-\(n)-\(UUID().uuidString)"; suites.append(suite)
+        let s = Store(defaults: UserDefaults(suiteName: suite)!, directory: tmp.appendingPathComponent(n))
+        s.apply(lib)
+        return s
+    }
+    let mac = device("mac"), phone = device("phone")
+    let deck = Deck(kind: .chapter("A1 Chapter 1"), title: "A1 Chapter 1")
+    let words = mac.items(in: deck).count
+    precondition(mac.stats(deck).toReview == words * 2)
+
+    // Twenty at random, all German → English, never the same word twice, not the list order.
+    let one = mac.session(for: deck, size: 20), two = mac.session(for: deck, size: 20)
+    precondition(one.count == 20 && Set(one.map(\.item)).count == 20 && one.allSatisfy { $0.direction == .germanToEnglish })
+    precondition(one != two && one.map(\.item) != mac.items(in: deck).prefix(20).map(\.id), "random order")
+    for id in one { mac.answer(id, .easy) }
+    precondition(mac.stats(deck).toReview == words * 2 - 20, "the rest stays to review")
+    // Another deck is unaffected by what was studied here: no shared daily limit.
+    let other = Deck(kind: .chapter("B1 Chapter 21"), title: "B1 Chapter 21")
+    precondition(mac.session(for: other, size: 20).count == 20)
+    // Overdue cards come in, but new words keep a quarter of the session.
+    let later = Date.now.addingTimeInterval(400 * 86400)
+    let mixed = mac.session(for: deck, size: 20, now: later)
+    precondition(mixed.count == 20 && mixed.filter { mac.state($0).isNew }.count == 5, "15 due + 5 new")
+    // Everything answered: practising ahead still works.
+    let small = Deck(kind: .chapterType("A1 Chapter 1", .verb), title: "Verbs")
+    for id in phone.cards(in: small) { phone.answer(id, .easy) }
+    precondition(phone.stats(small).toReview == 0 && !phone.session(for: small, size: 20).isEmpty)
+
+    mac.setSyncFolder(shared); phone.setSyncFolder(shared)
+    precondition(mac.syncFolderName == "shared" && mac.progressSyncError == nil, mac.progressSyncError ?? "no folder")
+    await mac.syncProgress(); await phone.syncProgress(); await mac.syncProgress()
+    precondition(mac.progressSyncError == nil && phone.progressSyncError == nil, "\(mac.progressSyncError ?? "") \(phone.progressSyncError ?? "")")
+    precondition(Set(mac.progress.cards.keys) == Set(phone.progress.cards.keys) && mac.stats(deck).learned == phone.stats(deck).learned)
+    // A reset on one device reaches the other instead of being undone by it.
+    try await Task.sleep(for: .seconds(1.2))
+    phone.reset(item: phone.item(one[0].item)!)
+    await phone.syncProgress(); await mac.syncProgress(); await phone.syncProgress()
+    precondition(mac.state(one[0]).isNew && phone.state(one[0]).isNew, "reset synced")
+    // An unreadable shared file is reported, not overwritten.
+    let file = shared.appendingPathComponent("progress.json")
+    try Data("broken".utf8).write(to: file)
+    await mac.syncProgress()
+    precondition(mac.progressSyncError != nil)
+    let left = try String(contentsOf: file, encoding: .utf8)
+    precondition(left == "broken")
+    // Saved progress survives a restart.
+    mac.flush()
+    precondition(Store.savedCardCount(tmp.appendingPathComponent("mac")) == mac.progress.cards.count)
+    print("Study sessions and progress sync OK")
+
+    // Sidebar cost: every deck's counts, first time and cached.
+    let d = mac.decks, all = d.overview + d.levels + d.chapters + d.types
+    let clock = ContinuousClock()
+    mac.answer(one[1], .good)
+    let cold = clock.measure { for x in all { _ = mac.stats(x) } }, warm = clock.measure { for x in all { _ = mac.stats(x) } }
+    print("Counting \(all.count) decks: \(cold) after an answer, \(warm) on other redraws")
+}
+do {
+    let sem = DispatchSemaphore(value: 0)
+    var failure: Error?
+    Task { @MainActor in
+        do { try await storeChecks() } catch { failure = error }
+        sem.signal()
+    }
+    while sem.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: .now.addingTimeInterval(0.02)) }
+    if let failure { throw failure }
+}
+
+// Every verb with its English, to read through:  CoreTest <xlsx> --english <library.json>
+if let k = CommandLine.arguments.firstIndex(of: "--english"), CommandLine.arguments.count > k + 1 {
+    let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+    let mine = try decoder.decode(Library.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[k + 1])))
+    for item in mine.items where item.type == .verb {
+        guard let p = Conjugator.parts(for: item) else { print("no table:", item.german); continue }
+        let t = Conjugator.tenses(p, english: item.english)
+        func r(_ n: String, _ i: Int) -> String { let x = t.first { $0.name == n }!.rows[i]; return "\(x.form) = \(x.english)" }
+        print("\(p.fullInfinitive): \(r("Präsens", 2)) | \(r("Präteritum", 0)) | \(r("Perfekt", 0))")
+    }
 }

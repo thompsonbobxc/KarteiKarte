@@ -70,7 +70,7 @@ struct CardDetailView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(item.german).font(.title.weight(.semibold)).foregroundStyle(Color.gender(item.gender))
                             .multilineTextAlignment(.center)
-                        Button { Speaker.shared.speak(item.german, german: true) } label: { Image(systemName: "speaker.wave.2") }
+                        Button { Speaker.shared.speak(item.german, german: true) } label: { Label("Hear it", systemImage: "speaker.wave.2").labelStyle(.iconOnly) }
                             .buttonStyle(.borderless)
                     }
                     if item.type == .verb {
@@ -84,8 +84,7 @@ struct CardDetailView: View {
                     Text(item.english).font(.title2).multilineTextAlignment(.center)
                     if !item.forms.isEmpty { Text(item.forms).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                     if !item.example.isEmpty {
-                        Text(item.example).italic().multilineTextAlignment(.center)
-                            .onTapGesture { Speaker.shared.speak(item.example, german: true) }
+                        ExampleView(item: item)
                     }
                     if !item.notes.isEmpty { Text(item.notes).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                 }
@@ -121,6 +120,23 @@ struct CardDetailView: View {
     }
 }
 
+/// The example sentence (tap to hear it) with its English translation underneath.
+struct ExampleView: View {
+    let item: VocabItem
+    var body: some View {
+        VStack(spacing: 3) {
+            Button { Speaker.shared.speak(item.example, german: true) } label: {
+                Text(item.example).italic().multilineTextAlignment(.center)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Reads the sentence aloud")
+            if let en = item.exampleEnglish, !en.isEmpty {
+                Text(en).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+        }
+    }
+}
+
 /// Edit form; Save writes the changed cells to the word's row in Google Sheets.
 struct EditCardView: View {
     @EnvironmentObject var store: Store
@@ -135,6 +151,7 @@ struct EditCardView: View {
     @State private var type: WordType = .other
     @State private var forms = ""
     @State private var example = ""
+    @State private var exampleEnglish = ""
     @State private var notes = ""
     @State private var saving = false
     @State private var error: String?
@@ -153,6 +170,7 @@ struct EditCardView: View {
                     field("English", $english)
                     field(type == .verb ? "Forms: er-form · Präteritum · Perfekt" : "Plural / forms", $forms)
                     field("Example sentence", $example)
+                    field("Example in English", $exampleEnglish)
                     field("Notes", $notes)
                 }
                 Section {
@@ -184,7 +202,7 @@ struct EditCardView: View {
         #endif
         .onAppear {
             german = item.german; meaning = item.meaning ?? ""; english = item.english; type = item.type
-            forms = item.forms; example = item.example; notes = item.notes
+            forms = item.forms; example = item.example; exampleEnglish = item.exampleEnglish ?? ""; notes = item.notes
         }
     }
 
@@ -201,6 +219,7 @@ struct EditCardView: View {
         new.german = german.trimmed; new.english = english.trimmed; new.type = type
         new.meaning = meaning.trimmed.isEmpty ? nil : meaning.trimmed
         new.forms = forms.trimmed; new.example = example.trimmed; new.notes = notes.trimmed
+        new.exampleEnglish = exampleEnglish.trimmed.isEmpty ? nil : exampleEnglish.trimmed
         saving = true
         error = nil
         Task {

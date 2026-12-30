@@ -3,3 +3,6 @@
 // They are only defaults: the links can be changed in the app's Settings at any time.
 DEFAULT_SHEET_ID =
 LOOKUP_SHEET_ID =
+
+// Your Apple team ID (Xcode > Settings > Accounts), needed to run the app on an iPhone.
+DEVELOPMENT_TEAM =

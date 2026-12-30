@@ -3,7 +3,7 @@ import SwiftUI
 import Core // separate module only in the SwiftPM build; part of the app target in Xcode
 #endif
 
-/// One study session: due reviews first, then today's new cards.
+/// One study session: due reviews and a random pick of words not tried yet, shuffled.
 /// iPhone: tap the card to flip it, swipe right = knew it, swipe left = didn't.
 /// Mac: Space flips, ← / → (or 1–4) rate. With `tense` set, it drills that tense of the deck's verbs.
 struct StudyView: View {
@@ -24,12 +24,14 @@ struct StudyView: View {
     @State private var revealed = false
     @State private var reviewed = 0
     @State private var waitingUntil: Date?
-    @State private var extraNew = 0
     @State private var seen: Set<CardID> = []      // cards shown this session
-    @State private var limit = 0                   // most different cards this session (Settings)
+    @State private var knew = 0                    // answered since opening, for the haptics
+    @State private var missed = 0
     @State private var drag: CGSize = .zero
+    @State private var leaving = false      // the card is flying off; ignore more swipes
     @State private var person = 0            // tense drill: which row is asked
     @State private var showTenses = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
@@ -63,7 +65,9 @@ struct StudyView: View {
                 }
             }
         }
-        .onAppear(perform: refill)
+        .onAppear { if seen.isEmpty { more() } }
+        .sensoryFeedback(.success, trigger: knew)
+        .sensoryFeedback(.impact(weight: .light), trigger: missed)
     }
 
     // MARK: Card + controls
@@ -124,10 +128,12 @@ struct StudyView: View {
             DragGesture(minimumDistance: 15)
                 .onChanged { drag = $0.translation }
                 .onEnded { v in
-                    let w = v.translation.width + v.predictedEndTranslation.width * 0.25
-                    if w > 110 { swipe(id, .good, toRight: true) }
-                    else if w < -110 { swipe(id, .again, toRight: false) }
-                    else { withAnimation(.spring(response: 0.3)) { drag = .zero } }
+                    // A slow drag past the line counts, and so does a quick flick; flicking back cancels.
+                    let w = v.translation.width, flick = v.velocity.width
+                    let goesOn = w * flick >= 0 || abs(flick) < 200
+                    if goesOn, abs(w) > 110 || (abs(w) > 25 && abs(flick) > 600) {
+                        swipe(id, w > 0 ? .good : .again, toRight: w > 0)
+                    } else { withAnimation(.spring(response: 0.3)) { drag = .zero } }
                 }
         )
     }
@@ -140,13 +146,13 @@ struct StudyView: View {
         if promptGerman {
             germanText(item)
         } else {
-            Text(item.english).font(.system(size: 32, weight: .semibold)).multilineTextAlignment(.center)
+            Text(item.english).font(.largeTitle.weight(.semibold)).multilineTextAlignment(.center)
         }
         if revealed {
             Divider().padding(.horizontal, 30)
             if promptGerman {
                 meaningText(item)
-                Text(item.english).font(.system(size: 26)).multilineTextAlignment(.center)
+                Text(item.english).font(.title).multilineTextAlignment(.center)
             } else {
                 germanText(item)
                 meaningText(item)
@@ -168,7 +174,7 @@ struct StudyView: View {
         let rows = tenseRows(item, tense) ?? []
         let row = rows[safe: person]
         let parts = store.verbParts(item)
-        Text(parts?.displayInfinitive ?? item.german).font(.system(size: 32, weight: .semibold)).multilineTextAlignment(.center)
+        Text(parts?.fullInfinitive ?? item.german).font(.largeTitle.weight(.semibold)).multilineTextAlignment(.center)
         Text(item.english).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
         HStack(spacing: 8) {
             Text(tense).font(.headline)
@@ -179,8 +185,12 @@ struct StudyView: View {
         .background(Capsule().fill(Color.accentColor.opacity(0.12)))
         if revealed, let row {
             Text(tense == "Imperativ" ? row.form : "\(row.pronoun.components(separatedBy: "/").first!) \(row.form)")
-                .font(.system(size: 28, weight: .semibold)).multilineTextAlignment(.center)
+                .font(.title.weight(.semibold)).multilineTextAlignment(.center)
                 .onTapGesture { Speaker.shared.speak(row.form, german: true) }
+                .accessibilityAddTraits(.isButton)
+            if !row.english.isEmpty {
+                Text(row.english).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
             if let t = store.conjugation(item)?.first(where: { $0.name == tense }) {
                 TenseTable(tense: t, highlight: row.pronoun)
                     .padding(14)
@@ -206,8 +216,10 @@ struct StudyView: View {
     private func meaningText(_ item: VocabItem) -> some View {
         if let m = item.meaning, !m.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("= \(m)").font(.system(size: 24, weight: .medium)).multilineTextAlignment(.center)
-                Button { Speaker.shared.speak(m, german: true) } label: { Image(systemName: "speaker.wave.2").font(.body) }
+                Text("= \(m)").font(.title2.weight(.medium)).multilineTextAlignment(.center)
+                Button { Speaker.shared.speak(m, german: true) } label: {
+                    Label("Hear the meaning", systemImage: "speaker.wave.2").labelStyle(.iconOnly).font(.body)
+                }
                     .buttonStyle(.borderless)
             }
         }
@@ -215,11 +227,12 @@ struct StudyView: View {
 
     private func germanText(_ item: VocabItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(item.german).font(.system(size: 32, weight: .semibold))
+            Text(item.german).font(.largeTitle.weight(.semibold))
                 .foregroundStyle(Color.gender(item.gender))
                 .multilineTextAlignment(.center)
             Button { Speaker.shared.speak(item.german, german: true) } label: {
-                Image(systemName: "speaker.wave.2").font(.title3)
+                Label("Hear it", systemImage: "speaker.wave.2").labelStyle(.iconOnly).font(.title3)
+                    .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.borderless)
         }
@@ -232,8 +245,7 @@ struct StudyView: View {
                 Text(item.forms).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if !item.example.isEmpty {
-                Text(item.example).font(.body.italic()).multilineTextAlignment(.center)
-                    .onTapGesture { Speaker.shared.speak(item.example, german: true) }
+                ExampleView(item: item)
             }
             if !item.notes.isEmpty {
                 Text(item.notes).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -264,7 +276,7 @@ struct StudyView: View {
         } else {
             HStack(spacing: 16) {
                 Button { swipe(id, .again, toRight: false) } label: {
-                    Label("Didn't know", systemImage: "xmark").frame(maxWidth: .infinity, minHeight: 44)
+                    Label("Didn't know", systemImage: "xmark").lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.bordered).tint(.red)
                 .keyboardShortcut(.leftArrow, modifiers: [])
@@ -313,13 +325,14 @@ struct StudyView: View {
             Text(until, style: .timer).font(.largeTitle.monospacedDigit())
             Text("Cards you're still learning come back after a short gap.").font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            if left > 0 { Button("Study more now", action: more).buttonStyle(.borderedProminent) }
             Button("End session") { dismiss() }.buttonStyle(.bordered)
             Spacer()
         }
         .padding()
         .task(id: until) {
             try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow) + 0.2))
-            refill()
+            next()
         }
     }
 
@@ -327,15 +340,13 @@ struct StudyView: View {
         VStack(spacing: 16) {
             Spacer()
             Image(systemName: "checkmark.seal.fill").font(.system(size: 56)).foregroundStyle(.green)
-            Text(reviewed > 0 ? "Done for now" : "Nothing due").font(.title.bold())
-            Text(reviewed > 0 ? "You reviewed \(reviewed) card\(reviewed == 1 ? "" : "s")." : "All cards here are scheduled for later.")
-                .foregroundStyle(.secondary)
-            let more = store.queue(for: deck, tense: tense, extraNew: extraNew).filter { !seen.contains($0) }.count
-            if seen.count >= limit, more > 0 {
-                Button("Keep going: \(min(more, store.sessionSize)) more") { limit += store.sessionSize; refill() }
-                    .buttonStyle(.borderedProminent)
-            } else if store.stats(deck, tense: tense).new > 0 {
-                Button("Learn 10 more") { extraNew += 10; limit = max(limit, seen.count + 10); refill() }.buttonStyle(.borderedProminent)
+            Text(reviewed > 0 ? "Done for now" : "Nothing to study here").font(.title.bold())
+            if reviewed > 0 { Text("You reviewed \(reviewed) card\(reviewed == 1 ? "" : "s").").foregroundStyle(.secondary) }
+            if left > 0 {
+                Text("\(left) still to review in this deck.").foregroundStyle(.secondary)
+                Button("Study \(min(left, store.sessionSize)) more", action: more).buttonStyle(.borderedProminent)
+            } else if reviewed > 0 {
+                Button("Practise again") { seen = []; more() }.buttonStyle(.bordered)
             }
             Button("Close") { dismiss() }.buttonStyle(.bordered)
             Spacer()
@@ -349,31 +360,30 @@ struct StudyView: View {
         store.conjugation(item)?.first { $0.name == tense }?.rows
     }
 
-    /// Keeps cards already seen (learning steps) and adds new ones only up to the session size.
-    private func limited(_ q: [CardID]) -> [CardID] {
-        if limit == 0 { limit = store.sessionSize }
-        var room = limit - seen.count
-        return q.filter { id in
-            if seen.contains(id) { return true }
-            guard room > 0 else { return false }
-            room -= 1
-            return true
-        }
-    }
+    /// Cards of this deck that are still untried or due.
+    private var left: Int { store.stats(deck, tense: tense).toReview }
 
-    private func refill() {
-        queue = limited(store.queue(for: deck, tense: tense, extraNew: extraNew))
-        waitingUntil = nil
+    /// Start a round: up to "cards per session" that haven't been shown yet.
+    private func more() {
+        queue = store.session(for: deck, tense: tense, size: store.sessionSize, excluding: seen)
+        // Everything left was already shown in this session, so allow repeats.
+        if queue.isEmpty, left > 0 { queue = store.session(for: deck, tense: tense, size: store.sessionSize) }
         next()
     }
 
     private func next() {
         revealed = false
         drag = .zero
-        guard !queue.isEmpty else {
-            current = nil
-            waitingUntil = store.upcomingLearning(in: deck, tense: tense).first { seen.contains($0.0) }?.1
-            return
+        waitingUntil = nil
+        if queue.isEmpty {
+            // Cards missed earlier come back once their short learning gap is over.
+            let learning = store.learning(among: seen)
+            queue = learning.filter { $0.due <= .now }.map(\.id)
+            if queue.isEmpty {
+                current = nil
+                waitingUntil = learning.first { $0.due <= .now.addingTimeInterval(20 * 60) }?.due
+                return
+            }
         }
         let id = queue.removeFirst()
         current = id
@@ -397,8 +407,12 @@ struct StudyView: View {
     }
 
     private func swipe(_ id: CardID, _ r: Rating, toRight: Bool) {
-        withAnimation(.easeIn(duration: 0.18)) { drag = CGSize(width: toRight ? 700 : -700, height: 0) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+        guard !leaving else { return }
+        leaving = true
+        withAnimation(.easeIn(duration: reduceMotion ? 0.01 : 0.18)) {
+            drag = CGSize(width: toRight ? 900 : -900, height: 0)
+        } completion: {
+            leaving = false
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { rate(id, r) }
         }
@@ -409,10 +423,7 @@ struct StudyView: View {
         Speaker.shared.stop()
         store.answer(id, r)
         reviewed += 1
-        // When the queue runs out, pick up learning cards that have come due again.
-        if queue.isEmpty {
-            queue = limited(store.queue(for: deck, tense: tense, extraNew: extraNew)).filter { $0 != id }
-        }
+        if r == .again { missed += 1 } else { knew += 1 }
         next()
     }
 }

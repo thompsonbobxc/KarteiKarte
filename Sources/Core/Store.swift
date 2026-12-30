@@ -14,6 +14,15 @@ public struct ProgressFile: Codable, Sendable {
         }
         updatedAt = max(updatedAt, other.updatedAt)
     }
+
+    /// Does this file hold reviews that `other` hasn't seen? (Files store whole seconds.)
+    func hasNews(for other: ProgressFile) -> Bool {
+        cards.contains { k, mine in
+            guard let theirs = other.cards[k] else { return true }
+            func second(_ c: CardState) -> Double { (c.lastReview ?? .distantPast).timeIntervalSince1970.rounded(.down) }
+            return second(mine) > second(theirs)
+        }
+    }
 }
 
 public struct StudyStats: Sendable {
@@ -21,12 +30,14 @@ public struct StudyStats: Sendable {
     public var new: Int = 0
     public var learned: Int = 0
     public var total: Int = 0
+    /// Cards waiting for you: never tried, or due again.
+    public var toReview: Int { due + new }
 }
 
 @MainActor
 public final class Store: ObservableObject {
     @Published public private(set) var library = Library()
-    @Published public private(set) var progress = ProgressFile()
+    @Published public private(set) var progress = ProgressFile() { didSet { statsCache.removeAll() } }
     @Published public var syncing = false
     @Published public var lastError: String?
     @Published public var lastSyncMessage: String?
@@ -35,14 +46,15 @@ public final class Store: ObservableObject {
     @Published public var sheetLink: String { didSet { defaults.set(sheetLink, forKey: "sheetLink") } }
     /// WortBar's sheet: its "words i had to look up" tab becomes a deck (empty = off).
     @Published public var lookupSheetLink: String { didSet { defaults.set(lookupSheetLink, forKey: "lookupSheetLink") } }
-    @Published public var newPerDay: Int { didSet { defaults.set(newPerDay, forKey: "newPerDay") } }
     /// Most cards one study session shows before offering to keep going.
     @Published public var sessionSize: Int { didSet { defaults.set(sessionSize, forKey: "sessionSize") } }
     @Published public var desiredRetention: Double { didSet { defaults.set(desiredRetention, forKey: "retention") } }
     @Published public var directions: Set<Direction> {
-        didSet { defaults.set(directions.map(\.rawValue), forKey: "directions") }
+        didSet { defaults.set(directions.map(\.rawValue), forKey: "directions"); statsCache.removeAll() }
     }
     @Published public private(set) var syncFolderName: String?
+    @Published public private(set) var progressSyncedAt: Date?
+    @Published public private(set) var progressSyncError: String?
 
     /// Personal defaults come from the app's Info.plist (Support/Personal.xcconfig, not in the public repo).
     public static var defaultSheet: String { link(Bundle.main.object(forInfoDictionaryKey: "DefaultSheetID") as? String) }
@@ -69,7 +81,6 @@ public final class Store: ObservableObject {
         dir = base
         sheetLink = defaults.string(forKey: "sheetLink") ?? Self.defaultSheet
         lookupSheetLink = defaults.string(forKey: "lookupSheetLink") ?? Self.defaultLookupSheet
-        newPerDay = defaults.object(forKey: "newPerDay") as? Int ?? 20
         sessionSize = defaults.object(forKey: "sessionSize") as? Int ?? 20
         desiredRetention = defaults.object(forKey: "retention") as? Double ?? 0.9
         let d = (defaults.stringArray(forKey: "directions") ?? Direction.allCases.map(\.rawValue)).compactMap(Direction.init)
@@ -82,7 +93,6 @@ public final class Store: ObservableObject {
         // Remember the links once, so builds without personal defaults (e.g. GitHub releases) keep them.
         if defaults.string(forKey: "sheetLink") == nil, !sheetLink.isEmpty { defaults.set(sheetLink, forKey: "sheetLink") }
         if defaults.string(forKey: "lookupSheetLink") == nil, !lookupSheetLink.isEmpty { defaults.set(lookupSheetLink, forKey: "lookupSheetLink") }
-        pullSharedProgress()
     }
 
     // MARK: Decks
@@ -97,11 +107,20 @@ public final class Store: ObservableObject {
 
     /// Word-type decks inside one chapter ("A1 Chapter 5 › Nouns").
     public func subdecks(of chapter: String) -> [Deck] {
-        let present = Set(library.items.filter { $0.chapters.contains(chapter) }.map(\.type))
+        let present = Set(items(in: Deck(kind: .chapter(chapter), title: chapter)).map(\.type))
         return WordType.allCases.filter(present.contains).map { Deck(kind: .chapterType(chapter, $0), title: $0.plural) }
     }
 
-    public func items(in deck: Deck) -> [VocabItem] { library.items.filter(deck.contains) }
+    /// The sidebar asks for every deck's words and counts on each redraw, so both are kept until something changes.
+    private var itemsCache: [String: [VocabItem]] = [:]
+    private var statsCache: [String: (stats: StudyStats, at: Date)] = [:]
+
+    public func items(in deck: Deck) -> [VocabItem] {
+        if let c = itemsCache[deck.id] { return c }
+        let found = library.items.filter(deck.contains)
+        itemsCache[deck.id] = found
+        return found
+    }
 
     public func state(_ id: CardID) -> CardState { progress.cards[id.key] ?? CardState() }
 
@@ -119,15 +138,12 @@ public final class Store: ObservableObject {
 
     public func verbCount(in deck: Deck) -> Int { items(in: deck).filter { $0.type == .verb }.count }
 
-    public var newIntroducedToday: Int {
-        let start = Calendar.current.startOfDay(for: .now)
-        return progress.cards.values.filter { ($0.introduced ?? .distantPast) >= start }.count
-    }
-
-    public var newRemainingToday: Int { max(0, newPerDay - newIntroducedToday) }
-
     public func stats(_ deck: Deck, tense: String? = nil, now: Date = .now) -> StudyStats {
+        let key = deck.id + "|" + (tense ?? "")
+        // Cards come due as time passes, so counts are only good for a little while.
+        if let c = statsCache[key], abs(now.timeIntervalSince(c.at)) < 15 { return c.stats }
         var s = StudyStats()
+        defer { statsCache[key] = (s, now) }
         for id in cards(in: deck, tense: tense) {
             let st = state(id)
             s.total += 1
@@ -139,26 +155,44 @@ public final class Store: ObservableObject {
         return s
     }
 
-    /// Cards to study now: everything due, then new cards up to today's limit.
-    /// New cards are introduced in spreadsheet order, German→English before English→German.
-    public func queue(for deck: Deck, tense: String? = nil, now: Date = .now, extraNew: Int = 0) -> [CardID] {
-        var due: [(CardID, Date)] = [], fresh: [CardID] = []
-        for id in cards(in: deck, tense: tense) {
-            let st = state(id)
-            if st.isNew { fresh.append(id) } else if st.due <= now { due.append((id, st.due)) }
+    /// Is any side of this word untried or due?
+    public func isToReview(_ item: VocabItem, now: Date = .now) -> Bool {
+        directions.contains { d in
+            let st = state(CardID(item: item.id, direction: d))
+            return st.isNew || st.due <= now
         }
-        fresh.sort { a, b in a.direction == b.direction ? false : a.direction == .germanToEnglish }
-        let reviews = due.sorted { $0.1 < $1.1 }.map(\.0)
-        return reviews + fresh.prefix(newRemainingToday + extraNew)
     }
 
-    /// Cards still in learning that come due in the next `window` seconds (so a session can keep going).
-    public func upcomingLearning(in deck: Deck, tense: String? = nil, within window: TimeInterval = 20 * 60, now: Date = .now) -> [(CardID, Date)] {
-        cards(in: deck, tense: tense).compactMap { id in
+    /// Cards for one study session, in random order: reviews that are due plus a random pick of cards never tried.
+    /// When a lot is due, a quarter of the session still goes to new cards. With nothing due and nothing new,
+    /// it picks learned cards to practise early. Whatever doesn't fit stays "to review".
+    public func session(for deck: Deck, tense: String? = nil, size: Int, excluding: Set<CardID> = [], now: Date = .now) -> [CardID] {
+        var due: [(id: CardID, date: Date)] = [], fresh: [CardID] = [], freshLater: [CardID] = [], ahead: [CardID] = []
+        for id in cards(in: deck, tense: tense) where !excluding.contains(id) {
+            let st = state(id)
+            if !st.isNew {
+                if st.due <= now { due.append((id, st.due)) } else { ahead.append(id) }
+            } else if tense == nil, id.direction == .englishToGerman, directions.contains(.germanToEnglish) {
+                // English → German follows once German → English has been tried, and preferably not on the same day.
+                let first = CardID(item: id.item, direction: .germanToEnglish)
+                let other = state(first)
+                if other.isNew || excluding.contains(first) { continue }
+                if let last = other.lastReview, now.timeIntervalSince(last) < 12 * 3600 { freshLater.append(id) } else { fresh.append(id) }
+            } else { fresh.append(id) }
+        }
+        fresh = fresh.shuffled() + freshLater.shuffled()
+        let forNew = due.isEmpty ? size : min(fresh.count, size / 4)
+        let reviews = due.sorted { $0.date < $1.date }.prefix(size - min(forNew, size)).map(\.id)
+        let picked = reviews + fresh.prefix(size - reviews.count)
+        return picked.isEmpty ? Array(ahead.shuffled().prefix(size)) : picked.shuffled()
+    }
+
+    /// Cards from this session that are still in their learning steps, with the time they come back.
+    public func learning(among seen: Set<CardID>) -> [(id: CardID, due: Date)] {
+        seen.compactMap { id in
             let s = state(id)
-            guard s.phase == .learning || s.phase == .relearning, s.due > now, s.due <= now + window else { return nil }
-            return (id, s.due)
-        }.sorted { $0.1 < $1.1 }
+            return s.phase == .learning || s.phase == .relearning ? (id, s.due) : nil
+        }.sorted { $0.due < $1.due }
     }
 
     public func item(_ id: String) -> VocabItem? { itemIndex[id] }
@@ -179,7 +213,7 @@ public final class Store: ObservableObject {
         return p
     }
 
-    public func conjugation(_ item: VocabItem) -> [Tense]? { verbParts(item).map(Conjugator.tenses) }
+    public func conjugation(_ item: VocabItem) -> [Tense]? { verbParts(item).map { Conjugator.tenses($0, english: item.english) } }
 
     /// Look up every verb on Wiktionary once (cached on disk) for the irregular forms rules can miss.
     public func enrichVerbs() async {
@@ -221,15 +255,21 @@ public final class Store: ObservableObject {
     }
 
     /// Both cards of one word (and its tense drills) back to new.
-    public func reset(item: VocabItem) {
-        for k in progress.cards.keys where k.hasPrefix(item.id + "|") { progress.cards[k] = nil }
-        progress.updatedAt = .now
-        saveProgress()
-    }
+    public func reset(item: VocabItem) { reset { $0.hasPrefix(item.id + "|") } }
 
     public func reset(_ deck: Deck) {
-        for id in cards(in: deck) { progress.cards[id.key] = nil }
-        progress.updatedAt = .now
+        let keys = Set(cards(in: deck).map(\.key))
+        reset(keys.contains)
+    }
+
+    /// A reset card is kept as "new, changed just now": deleting it would let the other device's copy bring it back.
+    private func reset(_ matches: (String) -> Bool) {
+        var p = progress
+        var blank = CardState()
+        blank.lastReview = .now
+        for k in p.cards.keys where matches(k) { p.cards[k] = blank }
+        p.updatedAt = .now
+        progress = p
         saveProgress()
     }
 
@@ -276,7 +316,7 @@ public final class Store: ObservableObject {
             }
             if let lookupError { msg += " " + lookupError }
             lastSyncMessage = msg
-            pullSharedProgress()
+            Task { await syncProgress() }
             Task { await enrichVerbs() }
         } catch {
             lastError = error.localizedDescription
@@ -336,6 +376,7 @@ public final class Store: ObservableObject {
             put("notes", new.notes, old.notes, header: "Notes")
         }
         put("example", new.example, old.example, header: "Example")
+        put("exampleEnglish", new.exampleEnglish ?? "", old.exampleEnglish ?? "", header: "Example English")
         put("meaning", new.meaning ?? "", old.meaning ?? "", header: "Bedeutung")
         try await SheetsAPI.write(spreadsheetID: src.spreadsheet, cells: cells, accessToken: token)
         replace(old, with: new)
@@ -365,6 +406,8 @@ public final class Store: ObservableObject {
     public func apply(_ lib: Library) {
         library = lib
         partsCache.removeAll()
+        itemsCache.removeAll()
+        statsCache.removeAll()
         itemIndex = Dictionary(lib.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         Self.save(lib, dir.appendingPathComponent("library.json"))
     }
@@ -374,76 +417,104 @@ public final class Store: ObservableObject {
     public func setSyncFolder(_ url: URL) {
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }
-        #if os(macOS)
-        let opts: URL.BookmarkCreationOptions = [.withSecurityScope]
-        #else
-        let opts: URL.BookmarkCreationOptions = []
-        #endif
-        if let data = try? url.bookmarkData(options: opts, includingResourceValuesForKeys: nil, relativeTo: nil) {
+        do {
+            #if os(macOS)
+            let data = try (try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil))
+                ?? url.bookmarkData()
+            #else
+            let data = try url.bookmarkData()
+            #endif
             defaults.set(data, forKey: "syncFolder")
             syncFolderName = url.lastPathComponent
-            pullSharedProgress()
-            saveProgress()
+            progressSyncError = nil
+            Task { await syncProgress() }
+        } catch {
+            progressSyncError = "Couldn't use that folder: \(error.localizedDescription)"
         }
     }
 
     public func clearSyncFolder() {
         defaults.removeObject(forKey: "syncFolder")
         syncFolderName = nil
+        progressSyncedAt = nil
+        progressSyncError = nil
     }
 
     private func resolveSyncFolder() -> URL? {
         guard let data = defaults.data(forKey: "syncFolder") else { return nil }
         var stale = false
         #if os(macOS)
-        let opts: URL.BookmarkResolutionOptions = [.withSecurityScope]
-        #else
-        let opts: URL.BookmarkResolutionOptions = []
+        if let u = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &stale) { return u }
         #endif
-        return try? URL(resolvingBookmarkData: data, options: opts, relativeTo: nil, bookmarkDataIsStale: &stale)
+        return try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
     }
 
-    private func withSyncFolder(_ body: (URL) -> Void) {
-        guard let folder = resolveSyncFolder() else { return }
-        let ok = folder.startAccessingSecurityScopedResource()
-        defer { if ok { folder.stopAccessingSecurityScopedResource() } }
-        body(folder)
-    }
-
-    public func pullSharedProgress() {
-        withSyncFolder { folder in
-            let url = folder.appendingPathComponent("progress.json")
-            var coordErr: NSError?
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordErr) { u in
-                if let remote = Self.load(ProgressFile.self, u) { progress.merge(remote) }
+    /// Exchange review progress with the shared folder now.
+    public func syncProgress() async {
+        sharedPush?.cancel()
+        guard syncFolderName != nil else { return }
+        guard let folder = resolveSyncFolder() else {
+            progressSyncError = ProgressSync.SyncError.noAccess.errorDescription
+            return
+        }
+        let mine = progress
+        let result = await withCheckedContinuation { (c: CheckedContinuation<Result<ProgressFile, Error>, Never>) in
+            io.async { c.resume(returning: Result { try ProgressSync.exchange(mine, folder: folder) }) }
+        }
+        switch result {
+        case .success(let shared):
+            if shared.hasNews(for: progress) {
+                progress.merge(shared)   // reviews answered meanwhile are newer and win
+                saveLocally()
             }
+            progressSyncedAt = .now
+            progressSyncError = nil
+        case .failure(let error):
+            progressSyncError = error.localizedDescription
         }
     }
 
+    private let io = DispatchQueue(label: "KarteiKarte.progress", qos: .userInitiated)
+    private var sharedPush: Task<Void, Never>?
+
+    /// Every answer is saved on this device straight away; the shared folder follows a few seconds later.
     private func saveProgress() {
-        Self.save(progress, dir.appendingPathComponent("progress.json"))
-        withSyncFolder { folder in
-            let url = folder.appendingPathComponent("progress.json")
-            var merged = progress
-            var coordErr: NSError?
-            NSFileCoordinator().coordinate(writingItemAt: url, options: .forMerging, error: &coordErr) { u in
-                if let remote = Self.load(ProgressFile.self, u) { merged.merge(remote) }
-                Self.save(merged, u)
-            }
-            if merged.cards != progress.cards { progress = merged }
+        saveLocally()
+        guard syncFolderName != nil else { return }
+        sharedPush?.cancel()
+        sharedPush = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { await self?.syncProgress() }
         }
     }
+
+    private func saveLocally() {
+        let snapshot = progress, url = dir.appendingPathComponent("progress.json")
+        io.async { Self.save(snapshot, url) }
+    }
+
+    /// Number of cards in a data folder's saved progress (used by the tests).
+    public nonisolated static func savedCardCount(_ dir: URL) -> Int? {
+        load(ProgressFile.self, dir.appendingPathComponent("progress.json"))?.cards.count
+    }
+
+    /// Wait until everything answered so far is on disk (before quitting).
+    public func flush() { io.sync {} }
 
     // MARK: Files
 
-    static func load<T: Decodable>(_ t: T.Type, _ url: URL) -> T? {
+    nonisolated static func load<T: Decodable>(_ t: T.Type, _ url: URL) -> T? {
         guard let d = try? Data(contentsOf: url) else { return nil }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         return try? dec.decode(T.self, from: d)
     }
 
-    static func save<T: Encodable>(_ v: T, _ url: URL) {
+    nonisolated static func encode<T: Encodable>(_ v: T) throws -> Data {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        if let d = try? enc.encode(v) { try? d.write(to: url, options: .atomic) }
+        return try enc.encode(v)
+    }
+
+    nonisolated static func save<T: Encodable>(_ v: T, _ url: URL) {
+        if let d = try? encode(v) { try? d.write(to: url, options: .atomic) }
     }
 }

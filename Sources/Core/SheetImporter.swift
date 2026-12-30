@@ -54,7 +54,8 @@ public enum SheetImporter {
                 if let existing = byKey[item.id] {
                     var e = existing
                     if !e.chapters.contains(name) { e.chapters.append(name) }
-                    if e.example.isEmpty { e.example = item.example }
+                    if e.example.isEmpty { e.example = item.example; e.exampleEnglish = item.exampleEnglish }
+                    else if e.exampleEnglish == nil, e.example == item.example { e.exampleEnglish = item.exampleEnglish }
                     if e.forms.isEmpty { e.forms = item.forms }
                     if e.meaning == nil { e.meaning = item.meaning }
                     byKey[item.id] = e
@@ -81,7 +82,7 @@ public enum SheetImporter {
 
     /// The two tab layouts the app understands, found from the header row.
     public enum Layout {
-        /// German | English | Type | Plural / Forms | Example | Notes (+ optional Bedeutung), in any order.
+        /// German | English | Type | Plural / Forms | Example | Notes (+ optional Bedeutung, Example English), in any order.
         case standard([String: Int])
         /// WortBar's log: First looked up | Search | From | Translation | To | German | Article | Word type | Grammar …
         case wortbar([String: Int])
@@ -127,7 +128,8 @@ public enum SheetImporter {
                 guard !de.isEmpty, !en.isEmpty else { return nil }
                 return VocabItem(id: VocabItem.key(de), german: de, english: en, type: WordType(sheetValue: v("type")),
                                  forms: v("forms"), example: v("example"), notes: v("notes"),
-                                 meaning: v("meaning").isEmpty ? nil : v("meaning"), chapters: [])
+                                 meaning: v("meaning").isEmpty ? nil : v("meaning"),
+                                 exampleEnglish: v("exampleEnglish").isEmpty ? nil : v("exampleEnglish"), chapters: [])
             case .wortbar:
                 let fromGerman = v("from").lowercased().hasPrefix("german") || v("from").lowercased() == "de"
                 let search = v("search"), translation = v("translation")
@@ -151,12 +153,15 @@ public enum SheetImporter {
                 if type == .verb, forms.isEmpty { forms = SheetImporter.verbForms(fromWortBar: grammar, infinitive: de) }
                 return VocabItem(id: VocabItem.key(de), german: de, english: en, type: type, forms: forms,
                                  example: v("example"), notes: v("notes").isEmpty ? grammar : v("notes"),
-                                 meaning: v("meaning").isEmpty ? nil : v("meaning"), chapters: [])
+                                 meaning: v("meaning").isEmpty ? nil : v("meaning"),
+                                 exampleEnglish: v("exampleEnglish").isEmpty ? nil : v("exampleEnglish"), chapters: [])
             }
         }
     }
 
     static func standardKey(_ t: String) -> String? {
+        // Before "example" and "english"/"translation", which it also matches.
+        if t.contains("example") || t.contains("beispiel"), t.contains("english") || t.contains("translation") { return "exampleEnglish" }
         if t.hasPrefix("german") || t == "deutsch" { return "german" }
         if t.hasPrefix("english") || t.hasPrefix("translation") { return "english" }
         if t.hasPrefix("type") || t.contains("word type") { return "type" }

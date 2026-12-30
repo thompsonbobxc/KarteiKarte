@@ -127,22 +127,24 @@ Click (or tap) any word in a deck's list to see both sides of its card and when 
 to the word's row in Google Sheets (WortBar's tab included). ⋯ also opens the sheet or resets the word's progress.
 
 ### Nomen-Verb-Verbindungen
-The *Nomen-Verb-Verbindungen* tab has an extra **Bedeutung** column: German | Bedeutung | English | Type | Example | Notes,
+The *Nomen-Verb-Verbindungen* tab has an extra **Bedeutung** column: German | Bedeutung | English | Type | Example | Example English | Notes,
 with Type = `Nomen-Verb`. The card front is the expression (e.g. *in Kauf nehmen*); the back shows the German
-Bedeutung, the English and the example. Any tab can use a Bedeutung column the same way.
+Bedeutung, the English and the example with its translation. **Example English** works in every tab. Any tab can use a Bedeutung column the same way.
 
 ## Studying
 - Decks: all words, each level, each chapter, and Nouns / Verbs / Adjectives / Adverbs / Phrases.
 - Click the arrow next to a chapter to study just its nouns, verbs, adjectives … (e.g. *A1 Chapter 5 · Verbs*).
 - Every word has two cards: German → English and English → German (you can turn either off in Settings).
 - **Cards per study session** (Settings, default 20): a session stops after that many different cards and offers
-  *Keep going*. **New words per day** limits how many unseen words are introduced each day.
+  more. *Study now* works in every deck: it takes reviews that are due plus a random pick of words you haven't tried,
+  shuffled. Whatever you don't get to keeps its **to review** tag.
 - **iPhone:** tap the card to see the answer, then swipe **right = knew it**, **left = didn't**.
 - **Mac:** Space shows the answer; → / ← = knew it / didn't, or 1–4 = Again / Hard / Good / Easy.
   (Settings → *Show Again / Hard / Good / Easy buttons* switches between the two styles on either device.)
 - Reading aloud is off by default; turn it on with the speaker button in a session or in Settings.
 - **Tenses:** every verb card (and every verb in a word list) has a *Tenses* button with the full table:
-  Präsens, Präteritum, Perfekt, Plusquamperfekt, Futur I/II, Konjunktiv I/II, würde + Infinitiv, Imperativ.
+  Präsens, Präteritum, Perfekt, Plusquamperfekt, Futur I/II, Konjunktiv I/II, würde + Infinitiv, Imperativ,
+  with the English beside each form and the verb's preposition in place (*ich spreche über … – I talk about …*).
   Forms come from your sheet's Forms column (`spricht · sprach · hat gesprochen`); after a sync the app
   also checks each verb on Wiktionary once and keeps the result.
 - **Tense drill:** on any deck with verbs, *Verb tense drill* → pick a tense. Each card shows a verb and a

@@ -156,12 +156,13 @@ struct DeckRow: View {
                 }
                 Label(deck.title, systemImage: icon)
                 Spacer()
-                if s.due > 0 {
-                    Text("\(s.due)").font(.caption.monospacedDigit().bold())
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Capsule().fill(.blue.opacity(0.18))).foregroundStyle(.blue)
+                if s.toReview > 0 {
+                    ReviewTag(text: s.toReview.formatted(), due: s.due > 0)
+                        .accessibilityLabel("\(s.toReview) cards to review")
+                } else if s.total > 0 {
+                    Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.green)
+                        .accessibilityLabel("Nothing to review")
                 }
-                Text("\(store.items(in: deck).count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .tag(deck.id)
     }
@@ -174,6 +175,18 @@ struct DeckRow: View {
         case .type(let t): t.symbol
         case .chapterType(_, let t): t.symbol
         }
+    }
+}
+
+/// "to review" capsule: blue when reviews are due, green when it's only words not tried yet.
+struct ReviewTag: View {
+    let text: String
+    let due: Bool
+    var body: some View {
+        Text(text).font(.caption.monospacedDigit().bold())
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .foregroundStyle(due ? .blue : .green)
+            .background(Capsule().fill((due ? Color.blue : .green).opacity(0.16)))
     }
 }
 
@@ -209,6 +222,8 @@ struct DeckView: View {
     let deck: Deck
     @State private var session: StudySession?
     @State private var listening = false
+    @State private var opened: OpenedWord?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var search = ""
     @State private var confirmReset = false
 
@@ -220,25 +235,24 @@ struct DeckView: View {
         List {
             Section {
                 HStack(spacing: 24) {
-                    stat("Due", s.due, .blue, sub: "today")
-                    stat("New", min(s.new, store.newRemainingToday), .green, sub: "today")
-                    stat("Learned", s.learned, .secondary, sub: "of \(s.total) cards")
+                    stat("Due again", s.due, .blue)
+                    stat("Not tried yet", s.new, .green)
+                    stat("Learned", s.learned, .secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                HStack {
+                deckButtons {
                     Button {
                         session = StudySession(tense: nil)
                     } label: {
-                        Label(s.due + min(s.new, store.newRemainingToday) > 0 ? "Study now" : "Study ahead", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
+                        buttonLabel("Study now", "play.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(s.total == 0)
                     Button {
                         listening = true
                     } label: {
-                        Label("Listen", systemImage: "headphones").frame(maxWidth: .infinity)
+                        buttonLabel("Listen", "headphones")
                     }
                     .buttonStyle(.bordered)
                 }
@@ -251,19 +265,27 @@ struct DeckView: View {
                             }
                         }
                     } label: {
-                        Label("Verb tense drill (\(store.verbCount(in: deck)) verbs)", systemImage: "tablecells")
-                            .frame(maxWidth: .infinity)
+                        buttonLabel("Verb tense drill (\(store.verbCount(in: deck)) verbs)", "tablecells")
                     }
                     .menuStyle(.button)
                     .buttonStyle(.bordered)
                     .controlSize(.large)
                 }
             }
-            Section("\(items.count) words") {
-                ForEach(items) { WordRow(item: $0) }
+            .listRowSeparator(.hidden)
+            Section {
+                ForEach(items) { item in
+                    WordRow(item: item, open: { opened = OpenedWord(item: item, tenses: $0) })
+                }
+            } header: {
+                Text(s.toReview > 0 ? "\(items.count) words · \(s.toReview) of \(s.total) cards to review" : "\(items.count) words · nothing to review")
             }
         }
+        .overlay { if items.isEmpty, !search.isEmpty { ContentUnavailableView.search(text: search) } }
         .searchable(text: $search, prompt: "Search this deck")
+        .sheet(item: $opened) { o in
+            if o.tenses { ConjugationView(item: o.item) } else { CardDetailView(itemID: o.item.id) }
+        }
         .navigationTitle(deck.fullTitle)
         .toolbar {
             ToolbarItem {
@@ -286,12 +308,27 @@ struct DeckView: View {
         #endif
     }
 
-    private func stat(_ title: String, _ value: Int, _ color: Color, sub: String? = nil) -> some View {
+    /// Side by side, or stacked when large text doesn't leave room.
+    private func deckButtons<C: View>(@ViewBuilder _ buttons: () -> C) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+        return layout { buttons() }
+    }
+
+    /// Icon and text spelled out: inside a List, a Label in a button can lose its icon or its title.
+    private func buttonLabel(_ title: String, _ symbol: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(title).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func stat(_ title: String, _ value: Int, _ color: Color) -> some View {
         VStack(spacing: 2) {
             Text("\(value)").font(.title.bold().monospacedDigit()).foregroundStyle(color)
             Text(title).font(.caption).foregroundStyle(.secondary)
-            if let sub { Text(sub).font(.caption2).foregroundStyle(.tertiary) }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -300,36 +337,61 @@ struct StudySession: Identifiable {
     var id: String { tense ?? "vocabulary" }
 }
 
+/// A word opened from the deck list: its card, or straight to its tense table.
+struct OpenedWord: Identifiable {
+    let item: VocabItem
+    let tenses: Bool
+    var id: String { "\(item.id)|\(tenses)" }
+}
+
 struct WordRow: View {
     @EnvironmentObject var store: Store
     let item: VocabItem
-    @State private var showTenses = false
-    @State private var showCard = false
+    /// true = show the tense table, false = show the card
+    let open: (Bool) -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.german).font(.body.weight(.medium)).foregroundStyle(Color.gender(item.gender))
-                Text(item.meaning.map { "= \($0) · \(item.english)" } ?? item.english).font(.callout).foregroundStyle(.secondary)
+        HStack {
+            Button { open(false) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.german).font(.body.weight(.medium)).foregroundStyle(Color.gender(item.gender))
+                        Text(item.meaning.map { "= \($0) · \(item.english)" } ?? item.english).font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if store.isToReview(item) {
+                        ReviewTag(text: "to review", due: isDue)
+                    } else if let next {
+                        Text(FSRS.format(next.timeIntervalSinceNow)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            .accessibilityLabel("Next review in \(FSRS.format(next.timeIntervalSinceNow))")
+                    }
+                }
+                .contentShape(Rectangle())
             }
-            Spacer()
-            let st = store.state(CardID(item: item.id, direction: .germanToEnglish))
-            if !st.isNew {
-                Text(st.due <= .now ? "due" : FSRS.format(st.due.timeIntervalSinceNow))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
-            }
+            .buttonStyle(.plain)
             if item.type == .verb {
-                Button { showTenses = true } label: { Image(systemName: "tablecells") }
+                Button { open(true) } label: { icon("Tense table", "tablecells") }
                     .buttonStyle(.borderless)
                     .help("Tense table")
             }
-            Button { Speaker.shared.speak(item.german, german: true) } label: { Image(systemName: "speaker.wave.2") }
+            Button { Speaker.shared.speak(item.german, german: true) } label: { icon("Hear it", "speaker.wave.2") }
                 .buttonStyle(.borderless)
         }
-        .contentShape(Rectangle())
-        .onTapGesture { showCard = true }
-        .sheet(isPresented: $showTenses) { ConjugationView(item: item) }
-        .sheet(isPresented: $showCard) { CardDetailView(itemID: item.id) }
+    }
+
+    private var tried: [CardState] {
+        store.directions.map { store.state(CardID(item: item.id, direction: $0)) }.filter { !$0.isNew }
+    }
+    private var isDue: Bool { tried.contains { $0.due <= .now } }
+    private var next: Date? { tried.map(\.due).min() }
+
+    /// Icon-only button with a name for VoiceOver and a finger-sized target.
+    private func icon(_ name: String, _ symbol: String) -> some View {
+        Label(name, systemImage: symbol).labelStyle(.iconOnly)
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            #endif
+            .contentShape(Rectangle())
     }
 }
 

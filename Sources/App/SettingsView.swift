@@ -17,8 +17,10 @@ struct SettingsView: View {
     #else
     @AppStorage("fourButtons") private var fourButtons = true
     #endif
-    @State private var pickingFolder = false
-    @State private var importingFile = false
+    /// One file picker for both jobs: with two .fileImporter modifiers on a view, only the last one opens.
+    private enum Picking { case progressFolder, spreadsheet }
+    @State private var picking = Picking.progressFolder
+    @State private var showPicker = false
     @State private var importError: String?
 
     var body: some View {
@@ -41,7 +43,7 @@ struct SettingsView: View {
                     }
                 }
                 if let e = store.lastError { Text(e).font(.callout).foregroundStyle(.red) }
-                Button("Import an .xlsx file instead…") { importingFile = true }
+                Button("Import an .xlsx file instead…") { picking = .spreadsheet; showPicker = true }
                 if let importError { Text(importError).font(.callout).foregroundStyle(.red) }
             } header: {
                 Text("Vocabulary source")
@@ -62,12 +64,14 @@ struct SettingsView: View {
                 Text("The spreadsheet WortBar saves your lookups to. Its \u{201C}words i had to look up\u{201D} tab becomes a deck, so new lookups show up at the next sync. Leave empty to turn this off.")
             }
 
-            Section("Daily study") {
+            Section("Study") {
                 Stepper("Cards per study session: \(store.sessionSize)", value: $store.sessionSize, in: 5...500, step: 5)
-                Stepper("New words per day: \(store.newPerDay)", value: $store.newPerDay, in: 0...200, step: 5)
+                Text("Study now picks this many cards: due reviews first, then a random mix of words you haven't tried.")
+                    .font(.caption).foregroundStyle(.secondary)
                 VStack(alignment: .leading) {
                     Text("Target recall: \(Int((store.desiredRetention * 100).rounded()))%")
-                    Slider(value: $store.desiredRetention, in: 0.8...0.97, step: 0.01)
+                    Slider(value: $store.desiredRetention, in: 0.8...0.97, step: 0.01) { Text("Target recall") }
+                        .labelsHidden()
                     Text("Higher means more frequent reviews. 90% is the recommended FSRS default.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -80,14 +84,19 @@ struct SettingsView: View {
             Section {
                 if let name = store.syncFolderName {
                     LabeledContent("Folder", value: name)
+                    if let d = store.progressSyncedAt {
+                        LabeledContent("Last synced", value: d.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    Button("Sync progress now") { Task { await store.syncProgress() } }
                     Button("Stop syncing progress", role: .destructive) { store.clearSyncFolder() }
                 } else {
-                    Button("Choose a folder…") { pickingFolder = true }
+                    Button("Choose a folder…") { picking = .progressFolder; showPicker = true }
                 }
+                if let e = store.progressSyncError { Text(e).font(.callout).foregroundStyle(.red) }
             } header: {
                 Text("Sync progress between Mac and iPhone")
             } footer: {
-                Text("Pick the same iCloud Drive folder on each device (for example iCloud Drive › KarteiKarte). Review progress is merged card by card.")
+                Text("Pick the same iCloud Drive folder on each device (for example a new folder called KarteiKarte). Review progress is merged card by card a few seconds after you study and whenever you open the app.")
             }
 
             Section("About") {
@@ -109,11 +118,10 @@ struct SettingsView: View {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             #endif
         }
-        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { store.setSyncFolder(url) }
-        }
-        .fileImporter(isPresented: $importingFile, allowedContentTypes: [UTType(filenameExtension: "xlsx") ?? .data]) { result in
+        .fileImporter(isPresented: $showPicker,
+                      allowedContentTypes: picking == .progressFolder ? [.folder] : [UTType(filenameExtension: "xlsx") ?? .data]) { result in
             guard case .success(let url) = result else { return }
+            if picking == .progressFolder { store.setSyncFolder(url); return }
             let ok = url.startAccessingSecurityScopedResource()
             defer { if ok { url.stopAccessingSecurityScopedResource() } }
             do { try store.importXLSX(Data(contentsOf: url)); importError = nil } catch { importError = error.localizedDescription }

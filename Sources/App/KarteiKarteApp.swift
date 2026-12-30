@@ -37,6 +37,7 @@ struct KarteiKarteApp: App {
                 }
                 .onChange(of: phase) { _, p in
                     if p == .active { Task { await autoSync() } }
+                    if p == .background { saveBeforeLeaving() }
                 }
         }
         #if os(macOS)
@@ -56,9 +57,22 @@ struct KarteiKarteApp: App {
         #endif
     }
 
+    /// Finish saving, and hand the latest reviews to the shared folder, while the app goes to the background.
+    private func saveBeforeLeaving() {
+        store.flush()
+        #if os(iOS)
+        var id = UIBackgroundTaskIdentifier.invalid
+        id = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(id); id = .invalid }
+        Task {
+            await store.syncProgress()
+            if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid }
+        }
+        #endif
+    }
+
     /// Pull the spreadsheet when the app opens, at most every 10 minutes.
     private func autoSync() async {
-        store.pullSharedProgress()
+        await store.syncProgress()
         if let last = store.library.syncedAt, Date.now.timeIntervalSince(last) < 600 { return }
         await store.sync()
     }

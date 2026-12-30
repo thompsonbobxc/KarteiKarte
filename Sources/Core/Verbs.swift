@@ -14,6 +14,8 @@ public struct Tense: Identifiable, Hashable, Sendable {
     public struct Row: Hashable, Sendable {
         public let pronoun: String
         public let form: String
+        /// "I have spoken"; empty when the word has no usable translation.
+        public var english = ""
     }
 }
 
@@ -42,7 +44,8 @@ public struct VerbParts: Codable, Hashable, Sendable {
     public var particle: String?         // "ab"
     public var complement: String?       // "spazieren" in "spazieren gehen"
     public var reflexive: Bool
-    public var preposition: String?      // "von (+ Dat.)", shown as a note
+    public var reflexiveDative = false   // "ich merke mir", not "mich"
+    public var preposition: String?      // "von (+ Dat.)"
     public var presIch: String
     public var presDu: String
     public var presEr: String
@@ -57,11 +60,28 @@ public struct VerbParts: Codable, Hashable, Sendable {
     public var displayInfinitive: String {
         [reflexive ? "sich" : nil, complement, infinitive].compactMap { $0 }.joined(separator: " ")
     }
+
+    /// The heading with its preposition and case: "sprechen über (+ Akk.)".
+    public var fullInfinitive: String { [displayInfinitive, preposition].compactMap { $0 }.joined(separator: " ") }
+
+    /// The preposition as it stands in a table row, with … for its object: "über …".
+    public var prepositionSlot: String? {
+        guard let words = preposition?.replacingOccurrences(of: #"\(.*?\)"#, with: "", options: .regularExpression)
+            .split(separator: " "), !words.isEmpty else { return nil }
+        return words.joined(separator: "/") + " …"
+    }
 }
 
 public enum Conjugator {
     public static let pronouns = ["ich", "du", "er/sie/es", "wir", "ihr", "sie/Sie"]
     static let reflexivePronouns = ["mich", "dich", "sich", "uns", "euch", "sich"]
+    static let dativePronouns = ["mir", "dir", "sich", "uns", "euch", "sich"]
+    /// Verbs whose "sich" is dative: ich merke mir etwas.
+    static let dativeReflexives: Set<String> = [
+        "abgewöhnen", "aneignen", "angewöhnen", "anhören", "anschauen", "ansehen", "ausdenken", "aussuchen", "besorgen", "einbilden",
+        "einprägen", "erhoffen", "ersparen", "gönnen", "leisten", "merken", "sparen", "überlegen", "verschaffen", "vornehmen", "wünschen",
+        "zulegen", "zuziehen",
+    ]
     static let prepositions: Set<String> = ["aus", "in", "zu", "nach", "über", "für", "auf", "mit", "um", "von", "an",
                                             "vor", "bei", "gegen", "unter", "zwischen", "durch", "ohne", "bis", "seit"]
 
@@ -110,6 +130,9 @@ public enum Conjugator {
                           reflexive: reflexive, preposition: prep,
                           presIch: "", presDu: "", presEr: erFinite, pretIch: pretFinite, k2Ich: "", impDu: "",
                           participle: participle, auxiliary: aux)
+        // "sich vorstellen" is dative when it means "to imagine", accusative for "to introduce oneself".
+        p.reflexiveDative = reflexive && (dativeReflexives.contains(verb)
+            || (verb == "vorstellen" && EnglishVerb.firstMeaning(item.english).contains("imagine")))
         fillByRule(&p)
         return p
     }
@@ -266,7 +289,10 @@ public enum Conjugator {
 
     // MARK: Tables
 
-    public static func tenses(_ p: VerbParts) -> [Tense] {
+    /// Every tense of a verb. With `english` ("to talk about") each row also gets its translation.
+    public static func tenses(_ p: VerbParts, english: String = "") -> [Tense] {
+        let slot = p.prepositionSlot
+        let reflexives = p.reflexiveDative ? dativePronouns : reflexivePronouns
         let base = p.baseInfinitive
         let st = stem(base)
         let special = irregular[base]
@@ -288,16 +314,16 @@ public enum Conjugator {
         let werden = ["werde", "wirst", "wird", "werden", "werdet", "werden"]
         let würde = ["würde", "würdest", "würde", "würden", "würdet", "würden"]
 
-        // simple: finite + reflexive + complement + particle   (ich setze mich auseinander, ich gehe spazieren)
+        // simple: finite + reflexive + preposition + complement + particle   (ich setze mich mit … auseinander, ich gehe spazieren)
         func simple(_ finite: [String]) -> [Tense.Row] {
             finite.enumerated().map { i, f in
-                .init(pronoun: pronouns[i], form: join([f, p.reflexive ? reflexivePronouns[i] : nil, p.complement, p.particle]))
+                .init(pronoun: pronouns[i], form: join([f, p.reflexive ? reflexives[i] : nil, slot, p.complement, p.particle]))
             }
         }
-        // compound: aux + reflexive + complement + nonfinite   (ich habe mich auseinandergesetzt)
+        // compound: aux + reflexive + preposition + complement + nonfinite   (ich habe mich mit … auseinandergesetzt)
         func compound(_ aux: [String], _ tail: String) -> [Tense.Row] {
             aux.enumerated().map { i, a in
-                .init(pronoun: pronouns[i], form: join([a, p.reflexive ? reflexivePronouns[i] : nil, p.complement, tail]))
+                .init(pronoun: pronouns[i], form: join([a, p.reflexive ? reflexives[i] : nil, slot, p.complement, tail]))
             }
         }
 
@@ -316,15 +342,21 @@ public enum Conjugator {
         if !isModal {
             let sie = base == "sein" ? "seien" : base
             func imp(_ verb: String, _ subject: String?, _ refl: String) -> String {
-                join([verb.capitalizedFirst, subject, p.reflexive ? refl : nil, p.complement, p.particle]) + "!"
+                join([verb.capitalizedFirst, subject, p.reflexive ? refl : nil, slot, p.complement, p.particle]) + "!"
             }
             out.append(Tense(name: "Imperativ", english: "commands", rows: [
-                .init(pronoun: "du", form: imp(p.impDu, nil, "dich")),
+                .init(pronoun: "du", form: imp(p.impDu, nil, reflexives[1])),
                 .init(pronoun: "ihr", form: imp(present[4], nil, "euch")),
                 .init(pronoun: "Sie", form: imp(sie, "Sie", "sich")),
             ]))
         }
-        return out
+        guard let en = EnglishVerb(translation: english, german: p.infinitive, slot: slot != nil) else { return out }
+        return out.map { t in
+            Tense(name: t.name, english: t.english, rows: t.rows.enumerated().map { i, r in
+                .init(pronoun: r.pronoun, form: r.form,
+                      english: t.name == "Imperativ" ? en.command(person: i) : en.form(tense: t.name, person: i))
+            })
+        }
     }
 
     static func join(_ parts: [String?]) -> String {

@@ -55,6 +55,8 @@ public struct VocabItem: Codable, Hashable, Identifiable, Sendable {
     public var notes: String
     /// German paraphrase ("Bedeutung"), e.g. for Nomen-Verb-Verbindungen. Optional so older saved libraries still load.
     public var meaning: String?
+    /// English translation of the example sentence. Optional for the same reason.
+    public var exampleEnglish: String?
     /// Where the word lives in Google Sheets (first tab it appears in), so edits can be written back.
     public var source: SourceRef?
     /// Names of the sheet tabs (chapters) this word appears in.
@@ -104,6 +106,7 @@ public enum DeckKind: Hashable, Sendable {
 public struct Deck: Hashable, Identifiable, Sendable {
     public var kind: DeckKind
     public var title: String
+    public init(kind: DeckKind, title: String) { self.kind = kind; self.title = title }
     public var id: String {
         switch kind {
         case .all: "all"
