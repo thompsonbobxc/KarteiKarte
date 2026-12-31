@@ -86,6 +86,7 @@ struct CardDetailView: View {
                     if !item.example.isEmpty {
                         ExampleView(item: item)
                     }
+                    OppositeView(item: item)
                     if !item.notes.isEmpty { Text(item.notes).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                 }
                 VStack(alignment: .leading, spacing: 6) {
@@ -137,6 +138,34 @@ struct ExampleView: View {
     }
 }
 
+/// "Gegenteil" box with the word's opposites (tap one to hear it). Empty when the word has none.
+struct OppositeView: View {
+    let item: VocabItem
+    var body: some View {
+        let opposites = item.opposites
+        if !opposites.isEmpty {
+            VStack(spacing: 6) {
+                Label("GEGENTEIL", systemImage: "arrow.left.arrow.right")
+                    .font(.caption2.bold()).tracking(1).foregroundStyle(.orange)
+                ForEach(opposites, id: \.self) { o in
+                    Button { Speaker.shared.speak(o.german, german: true) } label: {
+                        VStack(spacing: 1) {
+                            Text(o.german).font(.title3.weight(.medium))
+                            if !o.english.isEmpty { Text(o.english).font(.callout).foregroundStyle(.secondary) }
+                        }
+                        .multilineTextAlignment(.center)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Reads the opposite aloud")
+                }
+            }
+            .padding(.vertical, 10).padding(.horizontal, 18)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.1)))
+            .padding(.top, 4)
+        }
+    }
+}
+
 /// Edit form; Save writes the changed cells to the word's row in Google Sheets.
 struct EditCardView: View {
     @EnvironmentObject var store: Store
@@ -152,6 +181,7 @@ struct EditCardView: View {
     @State private var forms = ""
     @State private var example = ""
     @State private var exampleEnglish = ""
+    @State private var opposite = ""
     @State private var notes = ""
     @State private var saving = false
     @State private var error: String?
@@ -171,6 +201,7 @@ struct EditCardView: View {
                     field(type == .verb ? "Forms: er-form · Präteritum · Perfekt" : "Plural / forms", $forms)
                     field("Example sentence", $example)
                     field("Example in English", $exampleEnglish)
+                    field("Opposite (e.g. fleißig = hard-working)", $opposite)
                     field("Notes", $notes)
                 }
                 Section {
@@ -202,7 +233,7 @@ struct EditCardView: View {
         #endif
         .onAppear {
             german = item.german; meaning = item.meaning ?? ""; english = item.english; type = item.type
-            forms = item.forms; example = item.example; exampleEnglish = item.exampleEnglish ?? ""; notes = item.notes
+            forms = item.forms; example = item.example; exampleEnglish = item.exampleEnglish ?? ""; opposite = item.opposite ?? ""; notes = item.notes
         }
     }
 
@@ -219,6 +250,7 @@ struct EditCardView: View {
         new.german = german.trimmed; new.english = english.trimmed; new.type = type
         new.meaning = meaning.trimmed.isEmpty ? nil : meaning.trimmed
         new.forms = forms.trimmed; new.example = example.trimmed; new.notes = notes.trimmed
+        new.opposite = opposite.trimmed.isEmpty ? nil : opposite.trimmed
         new.exampleEnglish = exampleEnglish.trimmed.isEmpty ? nil : exampleEnglish.trimmed
         saving = true
         error = nil

@@ -288,6 +288,16 @@ do {
     let i = lib.items[0]
     precondition(i.english == "question" && i.example == "Ich habe eine Frage." && i.exampleEnglish == "I have a question." && i.notes == "note")
     print("Example translations OK")
+
+    let adj = SheetImporter.library(from: [XLSXSheet(name: "T", hidden: false, rows: [
+        ["German", "English", "Type", "Example", "Example English", "Opposite", "Notes"],
+        ["alt", "old", "Adjective", "", "", "neu = new; jung = young", ""],
+        ["faul", "lazy", "Adjective", "", "", "fleißig", ""],
+        ["blau", "blue", "Adjective", "", "", "", "a note"]])]).items
+    precondition(adj[0].opposites.map(\.german) == ["neu", "jung"] && adj[0].opposites.map(\.english) == ["new", "young"])
+    precondition(adj[1].opposites.map(\.german) == ["fleißig"] && adj[1].opposites[0].english.isEmpty)
+    precondition(adj[2].opposites.isEmpty && adj[2].notes == "a note")
+    print("Opposites OK")
 }
 
 // Study sessions and progress sync, with two "devices" sharing a folder.

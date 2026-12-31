@@ -58,6 +58,7 @@ public enum SheetImporter {
                     else if e.exampleEnglish == nil, e.example == item.example { e.exampleEnglish = item.exampleEnglish }
                     if e.forms.isEmpty { e.forms = item.forms }
                     if e.meaning == nil { e.meaning = item.meaning }
+                    if e.opposite == nil { e.opposite = item.opposite }
                     byKey[item.id] = e
                 } else {
                     item.chapters = [name]
@@ -129,7 +130,8 @@ public enum SheetImporter {
                 return VocabItem(id: VocabItem.key(de), german: de, english: en, type: WordType(sheetValue: v("type")),
                                  forms: v("forms"), example: v("example"), notes: v("notes"),
                                  meaning: v("meaning").isEmpty ? nil : v("meaning"),
-                                 exampleEnglish: v("exampleEnglish").isEmpty ? nil : v("exampleEnglish"), chapters: [])
+                                 exampleEnglish: v("exampleEnglish").isEmpty ? nil : v("exampleEnglish"),
+                                 opposite: v("opposite").isEmpty ? nil : v("opposite"), chapters: [])
             case .wortbar:
                 let fromGerman = v("from").lowercased().hasPrefix("german") || v("from").lowercased() == "de"
                 let search = v("search"), translation = v("translation")
@@ -154,7 +156,8 @@ public enum SheetImporter {
                 return VocabItem(id: VocabItem.key(de), german: de, english: en, type: type, forms: forms,
                                  example: v("example"), notes: v("notes").isEmpty ? grammar : v("notes"),
                                  meaning: v("meaning").isEmpty ? nil : v("meaning"),
-                                 exampleEnglish: v("exampleEnglish").isEmpty ? nil : v("exampleEnglish"), chapters: [])
+                                 exampleEnglish: v("exampleEnglish").isEmpty ? nil : v("exampleEnglish"),
+                                 opposite: v("opposite").isEmpty ? nil : v("opposite"), chapters: [])
             }
         }
     }
@@ -162,6 +165,7 @@ public enum SheetImporter {
     static func standardKey(_ t: String) -> String? {
         // Before "example" and "english"/"translation", which it also matches.
         if t.contains("example") || t.contains("beispiel"), t.contains("english") || t.contains("translation") { return "exampleEnglish" }
+        if t.hasPrefix("opposite") || t.contains("gegenteil") { return "opposite" }
         if t.hasPrefix("german") || t == "deutsch" { return "german" }
         if t.hasPrefix("english") || t.hasPrefix("translation") { return "english" }
         if t.hasPrefix("type") || t.contains("word type") { return "type" }

@@ -377,6 +377,7 @@ public final class Store: ObservableObject {
         }
         put("example", new.example, old.example, header: "Example")
         put("exampleEnglish", new.exampleEnglish ?? "", old.exampleEnglish ?? "", header: "Example English")
+        put("opposite", new.opposite ?? "", old.opposite ?? "", header: "Opposite")
         put("meaning", new.meaning ?? "", old.meaning ?? "", header: "Bedeutung")
         try await SheetsAPI.write(spreadsheetID: src.spreadsheet, cells: cells, accessToken: token)
         replace(old, with: new)
