@@ -364,7 +364,7 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.on('window-all-closed', () => app.quit());
 
 // ───────────── Testing aid ─────────────
-// KK_SNAPSHOT=1 KK_SNAPSHOT_OUT=out.png KK_SNAPSHOT_VIEW=deck|study|done|drill|drillAnswer|detail|edit|opposite|oppositeStudy|oppositeEdit|tenses|tensesLong|settings|listen|leave KK_DATA=<folder> electron .
+// KK_SNAPSHOT=1 KK_SNAPSHOT_OUT=out.png KK_SNAPSHOT_VIEW=deck|study|done|drill|drillAnswer|detail|edit|related|relatedStudy|relatedEdit|tenses|tensesLong|settings|listen|leave KK_DATA=<folder> electron .
 function runSnapshot() {
   const out = process.env.KK_SNAPSHOT_OUT || path.join(os.tmpdir(), 'karteikarte-snapshot.png');
   ipcMain.once('snapshot:ready', async () => {

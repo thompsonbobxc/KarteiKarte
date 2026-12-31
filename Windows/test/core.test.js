@@ -213,9 +213,18 @@ ok('xlsx not a zip', /isn't a spreadsheet/.test(bad));
   const adj = KK.libraryFrom([{ name: 'T', hidden: false, rows: [['German', 'English', 'Type', 'Example', 'Example English', 'Opposite', 'Notes'],
     ['alt', 'old', 'Adjective', '', '', 'neu = new; jung = young', ''], ['faul', 'lazy', 'Adjective', '', '', 'fleißig', ''], ['blau', 'blue', 'Adjective', '', '', '', 'a note']] },
   { name: 'U', hidden: false, rows: [['German', 'English', 'Das Gegenteil'], ['alt', 'old', 'x = y'], ['blau', 'blue', 'rot = red']] }]).items;
-  ok('opposites', eq(KK.parseOpposites(adj[0].opposite), [{ german: 'neu', english: 'new' }, { german: 'jung', english: 'young' }]));
-  ok('opposite without English', eq(KK.parseOpposites(adj[1].opposite), [{ german: 'fleißig', english: '' }]));
-  ok('no opposite; first non-empty kept when merging', adj[2].notes === 'a note' && adj[2].opposite === 'rot = red' && eq(KK.parseOpposites(null), []));
+  ok('opposites', eq(KK.parseRelated(adj[0].opposite), [{ german: 'neu', english: 'new' }, { german: 'jung', english: 'young' }]));
+  ok('opposite without English', eq(KK.parseRelated(adj[1].opposite), [{ german: 'fleißig', english: '' }]));
+  ok('no opposite; first non-empty kept when merging', adj[2].notes === 'a note' && adj[2].opposite === 'rot = red' && eq(KK.parseRelated(null), []));
+  // Similar words (CoreTest "Similar words OK")
+  const [beg, sta] = KK.libraryFrom([{ name: 'T', hidden: false, rows: [['German', 'English', 'Type', 'Plural / Forms', 'Example', 'Example English', 'Similar', 'Opposite', 'Notes'],
+    ['beginnen', 'to begin', 'Verb', '', '', '', 'anfangen = to begin; starten = to start', 'enden = to end', 'x'], ['starten', 'to start', 'Verb', '', '', '', '', '', '']] },
+  { name: 'U', hidden: false, rows: [['German', 'English', 'Synonyms'], ['beginnen', 'to begin', 'y'], ['starten', 'to start', 'losgehen']] }]).items;
+  ok('similar words', eq(KK.parseRelated(beg.similar), [{ german: 'anfangen', english: 'to begin' }, { german: 'starten', english: 'to start' }])
+    && eq(KK.parseRelated(beg.opposite), [{ german: 'enden', english: 'to end' }]) && beg.notes === 'x');
+  ok('similar: first non-empty kept when merging', sta.similar === 'losgehen');
+  const keptS = KK.libraryToJSON({ items: [beg, i], chapters: [] });
+  ok('similar saved', KK.libraryFromJSON(keptS).items[0].similar === beg.similar && !('similar' in keptS.items[1]));
   const kept = KK.libraryToJSON({ items: [adj[0], i], chapters: [] });
   ok('opposite saved', KK.libraryFromJSON(kept).items[0].opposite === 'neu = new; jung = young' && !('opposite' in kept.items[1]));
 
@@ -372,9 +381,9 @@ async function studyAndSyncChecks() {
   // Edit write-back: only changed cells, new column header when needed, progress moves with a renamed word.
   const frage = store.item('die frage');
   store.answer(KK.cardID('die frage', 'de2en'), 3);
-  const newID = await store.update(frage, Object.assign({}, frage, { german: 'die  Frage!', english: 'question', meaning: 'was man fragt', example: 'Ich habe eine Frage.', exampleEnglish: 'I have a question.', opposite: 'die Antwort = answer' }));
+  const newID = await store.update(frage, Object.assign({}, frage, { german: 'die  Frage!', english: 'question', meaning: 'was man fragt', example: 'Ich habe eine Frage.', exampleEnglish: 'I have a question.', similar: 'die Anfrage = inquiry', opposite: 'die Antwort = answer' }));
   const cells = io.writes[0].data.map((d) => [d.range, d.values[0][0]]);
-  ok('write-back cells', eq(cells, [["'A1 Chapter 1'!A3", 'die  Frage!'], ["'A1 Chapter 1'!G1", 'Example English'], ["'A1 Chapter 1'!G3", 'I have a question.'], ["'A1 Chapter 1'!H1", 'Opposite'], ["'A1 Chapter 1'!H3", 'die Antwort = answer'], ["'A1 Chapter 1'!I1", 'Bedeutung'], ["'A1 Chapter 1'!I3", 'was man fragt']]), cells);
+  ok('write-back cells', eq(cells, [["'A1 Chapter 1'!A3", 'die  Frage!'], ["'A1 Chapter 1'!G1", 'Example English'], ["'A1 Chapter 1'!G3", 'I have a question.'], ["'A1 Chapter 1'!H1", 'Similar'], ["'A1 Chapter 1'!H3", 'die Anfrage = inquiry'], ["'A1 Chapter 1'!I1", 'Opposite'], ["'A1 Chapter 1'!I3", 'die Antwort = answer'], ["'A1 Chapter 1'!J1", 'Bedeutung'], ["'A1 Chapter 1'!J3", 'was man fragt']]), cells);
   ok('write RAW', io.writes[0].valueInputOption === 'RAW');
   ok('progress migrates', newID === 'die frage!' && store.progress.cards['die frage!|de2en'] && !store.progress.cards['die frage|de2en']);
   ok('item replaced', store.item('die frage!').meaning === 'was man fragt' && !store.item('die frage'));

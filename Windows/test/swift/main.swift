@@ -71,7 +71,7 @@ out["verbs"] = verbItems.map { item -> [String: Any] in
 out["wiktionary"] = input.wikitext.map { WiktionaryVerbs.parse($0) }
 
 let names = ["Präsens", "Präteritum", "Perfekt", "Plusquamperfekt", "Futur I", "Futur II", "Konjunktiv I", "Konjunktiv II", "würde + Infinitiv", "Konjunktiv II Perfekt", "x"]
-out["opposites"] = input.opposites.map { Opposite.parse($0).map { ["german": $0.german, "english": $0.english] } }
+out["opposites"] = input.opposites.map { RelatedWord.parse($0).map { ["german": $0.german, "english": $0.english] } }
 out["englishForms"] = input.english.map { e -> [String] in
     guard let v = EnglishVerb(translation: e[0], german: e[1], slot: e[2] == "slot") else { return [] }
     return names.flatMap { n in (0...6).map { v.form(tense: n, person: $0) } } + (0..<3).map { v.command(person: $0) }

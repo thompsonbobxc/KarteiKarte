@@ -3,13 +3,13 @@
 The Windows app is a port of the Mac app's Swift code. This file records which Mac commit it matches and where each
 feature lives, so later Mac changes can be ported.
 
-**Matches Mac commit:** `021377a` (1.3.0: Gegenteil section on cards), 2026-12-31
+**Matches Mac commit:** `83877c5` (1.4.0: similar verbs on cards), 2026-12-31
 **Windows version:** 1.0.0
 
 To see what has changed on the Mac since then:
 
 ```bash
-git log --oneline 021377a..HEAD -- Sources
+git log --oneline 83877c5..HEAD -- Sources
 ```
 
 Port those commits, update the commit above, bump the Windows patch version and release
@@ -21,7 +21,7 @@ Port those commits, update the commit above, bump the Windows patch version and 
 |---|---|---|
 | Word types, gender colours, card IDs, decks (all / level / chapter / type / chapter › type), levels | `Core/Models.swift` | `src/core.js` (Models) |
 | FSRS-6 scheduling: default weights, 90 % retention, learning steps 1 m / 10 m, relearning 10 m, fuzz, interval previews | `Core/FSRS.swift` | `src/core.js` (FSRS) |
-| Sheet import, standard tabs (German / English / Type / Plural / Forms / Example / Example English / Opposite / Notes / Bedeutung, any order) | `Core/SheetImporter.swift` | `src/core.js` (SheetImporter) |
+| Sheet import, standard tabs (German / English / Type / Plural / Forms / Example / Example English / Similar / Opposite / Notes / Bedeutung, any order) | `Core/SheetImporter.swift` | `src/core.js` (SheetImporter) |
 | WortBar's "words i had to look up" tab: German side, article, plural, verb forms, phrases | `Core/SheetImporter.swift` | `src/core.js` (`itemFromRow`, `verbFormsFromWortBar`) |
 | Skipped tabs (`_…`, hidden, Start Here, New Chapter Template), merging a word across chapters | `Core/SheetImporter.swift` | `src/core.js` (`libraryFrom`) |
 | Google Sheets API: read all tabs, tab list, one tab's values, batch write, error messages | `Core/SheetsAPI.swift` | `src/core.js` (SheetsAPI), requests made in `main.js` (`http`) |
@@ -44,7 +44,8 @@ Port those commits, update the commit above, bump the Windows patch version and 
 | Tense drill cards, answer with its English | `App/StudyView.swift` (`tenseContent`) | `src/app.js` (`tenseContent`) |
 | Tense table with tense chips, English column (underneath when it doesn't fit) and highlighted row | `App/ConjugationView.swift` | `src/app.js` (`renderTenses`) |
 | Card detail (front, back with the example's translation, review state) with ⋯ → Edit…, Open in Google Sheets, Reset | `App/CardDetailView.swift` | `src/app.js` (`renderDetail`) |
-| Gegenteil box on the answer side and in card details: "neu = new; jung = young", click to hear | `Core/Models.swift` (`Opposite`), `App/CardDetailView.swift` (`OppositeView`) | `src/core.js` (`parseOpposites`), `src/app.js` (`oppositeView`) |
+| Ähnlich box above the Gegenteil box: similar words on one line (click to hear them), their English below | `Core/Models.swift` (`RelatedWord`), `App/CardDetailView.swift` (`SimilarView`) | `src/core.js` (`parseRelated`), `src/app.js` (`similarView`) |
+| Gegenteil box on the answer side and in card details: "neu = new; jung = young", click to hear | `Core/Models.swift` (`RelatedWord`), `App/CardDetailView.swift` (`OppositeView`) | `src/core.js` (`parseRelated`), `src/app.js` (`oppositeView`) |
 | Edit card form with every field labelled | `App/CardDetailView.swift` (`EditCardView`) | `src/app.js` (`renderEdit`) |
 | Settings: Google account, sheet link, Sync now, import .xlsx, WortBar sheet link, cards per session, target recall, read aloud, four buttons, directions, sync folder with last sync, Sync progress now and errors, version, updates | `App/SettingsView.swift` | `src/app.js` (`renderSettings`) |
 | Listen like a podcast (7ba8fce): DE→EN / EN→DE, order (due first, list, shuffled), pause, speed 0.6–1.4×, starts over with a fresh order at the end | `App/ListenView.swift` (`ListenPlayer`) | `src/core.js` (`ListenPlayer`) |

@@ -120,7 +120,7 @@ verbs.forEach((item, i) => {
 let parsedPages = 0;
 input.wikitext.forEach((t, i) => { if (check('wiktionary parse ' + i, KK.parseWiktionary(t), swift.wiktionary[i])) parsedPages++; });
 
-F.opposites.forEach((c, i) => check(`opposites: ${JSON.stringify(c)}`, KK.parseOpposites(c), swift.opposites[i]));
+F.opposites.forEach((c, i) => check(`related words: ${JSON.stringify(c)}`, KK.parseRelated(c), swift.opposites[i]));
 const NAMES = KK.TENSES.slice(0, 10).map((t) => t.name).concat('x');
 F.englishVerbs.forEach(([tr, de, slot], i) => {
   const v = KK.EnglishVerb.from(tr, de, slot === 'slot');

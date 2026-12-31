@@ -54,8 +54,16 @@ const translated2 = { name: 'B1 Chapter 33', hidden: false, rows: [
   ['German', 'English', 'Gegenteil'], ['oft', 'often', 'x = y'], ['selten', 'rarely', ' oft '], ['sprechen', 'to speak', 'schweigen'],
 ]};
 const opposites = ['', ';', ' ; ', 'neu = new; jung = young', 'fleißig', 'a=b=c', '=b', '==a==b', ' = b', 'a=', 'a =  ', ';;a;;b;', 'a\n = b', '\u00a0a\u00a0=\tb', 'a = b ;'];
+const translated3 = { name: 'B1 Chapter 34', hidden: false, rows: [
+  ['German', 'English', 'Type', 'Example', 'Example English', 'Similar', 'Opposite', 'Notes'],
+  ['beginnen', 'to begin', 'Verb', '', '', 'anfangen = to begin; starten = to start', 'enden = to end', 'x'], ['oft', 'often', 'Adverb', '', '', 'häufig = frequently', '', ''],
+]};
+const translated4 = { name: 'B1 Chapter 35', hidden: false, rows: [
+  ['German', 'English', 'Synonyme'], ['beginnen', 'to begin', 'y'], ['selten', 'rarely', 'kaum'],
+]};
+const translated5 = { name: 'B1 Chapter 36', hidden: false, rows: [['German', 'English', 'Alternatives'], ['nie', 'never', 'niemals = never']] };
 const sheets = [start, hidden, hidden2, chapter1, chapter2, nvv, template, notVocab];
-const paritySheets = sheets.concat(translated, translated2);
+const paritySheets = sheets.concat(translated, translated2, translated3, translated4, translated5);
 const extra = [{ sheet: wortbar, spreadsheetID: 'WORTBAR' }];
 
 const verbRows = [

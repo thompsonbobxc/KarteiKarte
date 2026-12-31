@@ -319,6 +319,7 @@
     // Before "example" and "english"/"translation", which it also matches.
     if ((t.includes('example') || t.includes('beispiel')) && (t.includes('english') || t.includes('translation'))) return 'exampleEnglish';
     if (t.startsWith('opposite') || t.includes('gegenteil')) return 'opposite';
+    if (['similar', 'synonym', 'alternative'].some((x) => t.startsWith(x))) return 'similar';
     if (t.startsWith('german') || t === 'deutsch') return 'german';
     if (t.startsWith('english') || t.startsWith('translation')) return 'english';
     if (t.startsWith('type') || t.includes('word type')) return 'type';
@@ -349,8 +350,8 @@
     return null;
   }
 
-  /** Opposite.parse: "neu = new; jung = young" → [{ german, english }]; the English is '' when the sheet has only the German. */
-  function parseOpposites(cell) {
+  /** RelatedWord.parse, for opposites and similar words: "neu = new; jung = young" → [{ german, english }]; the English is '' when the sheet has only the German. */
+  function parseRelated(cell) {
     return splitNE(cell || '', ';').map((part) => {
       const s = part.replace(/^=+/, ''), i = s.indexOf('=');   // Swift's split drops empty pieces
       return i < 0 ? { german: trimWS(s), english: '' } : { german: trimWS(s.slice(0, i)), english: trimWS(s.slice(i + 1)) };
@@ -358,7 +359,7 @@
   }
 
   function makeItem(fields) {
-    return Object.assign({ id: itemKey(fields.german), forms: '', example: '', notes: '', meaning: null, exampleEnglish: null, opposite: null, source: null, chapters: [] }, fields);
+    return Object.assign({ id: itemKey(fields.german), forms: '', example: '', notes: '', meaning: null, exampleEnglish: null, opposite: null, similar: null, source: null, chapters: [] }, fields);
   }
 
   function itemFromRow(lay, row) {
@@ -368,7 +369,7 @@
       const de = v('german'), en = v('english');
       if (!de || !en) return null;
       return makeItem({ german: de, english: en, type: wordType(v('type')), forms: v('forms'), example: v('example'),
-        notes: v('notes'), meaning: v('meaning') || null, exampleEnglish: v('exampleEnglish') || null, opposite: v('opposite') || null });
+        notes: v('notes'), meaning: v('meaning') || null, exampleEnglish: v('exampleEnglish') || null, opposite: v('opposite') || null, similar: v('similar') || null });
     }
     const from = v('from').toLowerCase();
     const fromGerman = from.startsWith('german') || from === 'de';
@@ -390,7 +391,7 @@
     }
     if (type === TYPE.verb && !forms) forms = verbFormsFromWortBar(grammar, de);
     return makeItem({ german: de, english: en, type, forms, example: v('example'), notes: v('notes') || grammar,
-      meaning: v('meaning') || null, exampleEnglish: v('exampleEnglish') || null, opposite: v('opposite') || null });
+      meaning: v('meaning') || null, exampleEnglish: v('exampleEnglish') || null, opposite: v('opposite') || null, similar: v('similar') || null });
   }
 
   /** WortBar writes "laufen: lief, ist gelaufen"; the sheet wants "er-form · Präteritum · Perfekt". */
@@ -437,6 +438,7 @@
           if (!e.forms) e.forms = item.forms;
           if (e.meaning == null) e.meaning = item.meaning;
           if (e.opposite == null) e.opposite = item.opposite;
+          if (e.similar == null) e.similar = item.similar;
         } else {
           item.chapters = [name];
           item.source = sid ? { spreadsheet: sid, tab: name } : null;
@@ -459,6 +461,7 @@
         if (it.meaning != null) o.meaning = it.meaning;
         if (it.exampleEnglish != null) o.exampleEnglish = it.exampleEnglish;
         if (it.opposite != null) o.opposite = it.opposite;
+        if (it.similar != null) o.similar = it.similar;
         if (it.source) o.source = { spreadsheet: it.source.spreadsheet, tab: it.source.tab };
         o.chapters = it.chapters;
         return o;
@@ -471,7 +474,7 @@
     if (!o || !Array.isArray(o.items)) return { items: [], chapters: [], syncedAt: null };
     return {
       items: o.items.map((it) => makeItem({ id: it.id, german: it.german || '', english: it.english || '', type: wordType(it.type || ''),
-        forms: it.forms || '', example: it.example || '', notes: it.notes || '', meaning: it.meaning ?? null, exampleEnglish: it.exampleEnglish ?? null, opposite: it.opposite ?? null,
+        forms: it.forms || '', example: it.example || '', notes: it.notes || '', meaning: it.meaning ?? null, exampleEnglish: it.exampleEnglish ?? null, opposite: it.opposite ?? null, similar: it.similar ?? null,
         source: it.source || null, chapters: it.chapters || [] })),
       chapters: o.chapters || [],
       syncedAt: parseDate(o.syncedAt),
@@ -1506,6 +1509,7 @@
       }
       put('example', neu.example, old.example, 'Example');
       put('exampleEnglish', neu.exampleEnglish || '', old.exampleEnglish || '', 'Example English');
+      put('similar', neu.similar || '', old.similar || '', 'Similar');
       put('opposite', neu.opposite || '', old.opposite || '', 'Opposite');
       put('meaning', neu.meaning || '', old.meaning || '', 'Bedeutung');
       if (cells.length) {
@@ -1606,7 +1610,7 @@
     TYPE, WORD_TYPES, typeInfo, wordType, gender, itemKey, DIRECTIONS, directionShort, directionLabel, cardKey, cardID,
     levelOf, levels, deckID, deckContains, deckFullTitle,
     FSRS, RATINGS, RATING_LABEL, newCard, DISTANT_PAST, isoDate, parseDate,
-    cardFromJSON, cardToJSON, progressFromJSON, progressToJSON, mergeProgress, hasNews, strictProgress, parseOpposites,
+    cardFromJSON, cardToJSON, progressFromJSON, progressToJSON, mergeProgress, hasNews, strictProgress, parseRelated,
     spreadsheetID, sheetURL, exportURL, layout, itemFromRow, verbFormsFromWortBar, isLookupTabName, libraryFrom, libraryToJSON, libraryFromJSON,
     quoted, column, pathEscaped, fetchURL, tabsURL, valuesURL, writeURL, writeBody, parseSheets, APIError,
     TENSES, tenseEnglish, PRONOUNS, verbParts, refine, tenses, displayInfinitive, fullInfinitive, prepositionSlot, EnglishVerb, firstMeaning, WIKTIONARY_UA, wiktionaryURL, parseWiktionary,

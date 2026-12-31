@@ -1,7 +1,7 @@
 :root {
   --bg: #f3f3f3; --side: #ebebeb; --card: #ffffff; --card2: rgba(0,0,0,.045); --text: #1b1b1b; --muted: #616161; --faint: #9a9a9a;
   --line: rgba(0,0,0,.09); --accent: #005fb8; --accent-text: #fff; --accent-soft: rgba(0,95,184,.13);
-  --green: #0f7b0f; --red: #c42b1c; --orange: #c25e00; --blue: #005fb8;
+  --green: #0f7b0f; --red: #c42b1c; --orange: #c25e00; --teal: #0b7285; --blue: #005fb8;
   --der: #1a6ee8; --die: #d13438; --das: #16a34a; --pl: #d97706;
   --shadow: 0 4px 18px rgba(0,0,0,.14);
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -9,7 +9,7 @@
 @media (prefers-color-scheme: dark) {
   :root { --bg: #202020; --side: #1a1a1a; --card: #2b2b2b; --card2: rgba(255,255,255,.06); --text: #f2f2f2; --muted: #b3b3b3; --faint: #7a7a7a;
     --line: rgba(255,255,255,.09); --accent: #4cc2ff; --accent-text: #000; --accent-soft: rgba(76,194,255,.16);
-    --green: #6ccb5f; --red: #ff99a4; --orange: #fc9d4a; --blue: #4cc2ff;
+    --green: #6ccb5f; --red: #ff99a4; --orange: #fc9d4a; --teal: #4fd1c5; --blue: #4cc2ff;
     --der: #5aa2ff; --die: #ff6b6b; --das: #4ade80; --pl: #fbbf24; --shadow: 0 4px 18px rgba(0,0,0,.5); }
 }
 * { box-sizing: border-box; }
@@ -216,7 +216,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .example-en { font-size: 13.5px; color: var(--muted); margin-top: -4px; }
 .table.stacked tr.hl { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 6px; } .table.stacked tr.hl td { background: none; }
 
-.opposite { background: color-mix(in srgb, var(--orange) 12%, transparent); border-radius: 12px; padding: 10px 18px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px; text-align: center; }
-.opposite-title { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--orange); }
-.opposite-word { font-size: 18px; font-weight: 500; cursor: pointer; }
-.opposite-en { font-size: 14px; font-weight: 400; color: var(--muted); }
+.related { background: color-mix(in srgb, var(--tint) 12%, transparent); border-radius: 12px; padding: 10px 18px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px; text-align: center; }
+.related-title { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--tint); }
+.related-word { font-size: 18px; font-weight: 500; cursor: pointer; }
+.related-en { font-size: 14px; font-weight: 400; color: var(--muted); }
+.opposite { --tint: var(--orange); } .similar { --tint: var(--teal); }
