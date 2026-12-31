@@ -61,7 +61,11 @@ public struct VocabItem: Codable, Hashable, Identifiable, Sendable {
     public var opposite: String?
 
     /// The opposites as German/English pairs; the English is empty when the sheet has only the German.
-    public var opposites: [Opposite] { Opposite.parse(opposite ?? "") }
+    public var opposites: [RelatedWord] { RelatedWord.parse(opposite ?? "") }
+
+    /// Other German words for the same thing, in the same format: "anfangen = to begin; starten = to start".
+    public var similar: String?
+    public var similarWords: [RelatedWord] { RelatedWord.parse(similar ?? "") }
     /// Where the word lives in Google Sheets (first tab it appears in), so edits can be written back.
     public var source: SourceRef?
     /// Names of the sheet tabs (chapters) this word appears in.
@@ -153,16 +157,16 @@ public struct Library: Codable, Sendable {
     }
 }
 
-/// One opposite of a word, for the card's "Gegenteil" section.
-public struct Opposite: Hashable, Sendable {
+/// One opposite or similar word with its English: "fleißig = hard-working".
+public struct RelatedWord: Hashable, Sendable {
     public let german: String
     public let english: String
 
-    static func parse(_ cell: String) -> [Opposite] {
+    static func parse(_ cell: String) -> [RelatedWord] {
         cell.split(separator: ";").compactMap { part in
             let halves = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard let german = halves.first, !german.isEmpty else { return nil }
-            return Opposite(german: german, english: halves.count > 1 ? halves[1] : "")
+            return RelatedWord(german: german, english: halves.count > 1 ? halves[1] : "")
         }
     }
 }

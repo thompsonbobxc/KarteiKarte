@@ -298,6 +298,13 @@ do {
     precondition(adj[1].opposites.map(\.german) == ["fleißig"] && adj[1].opposites[0].english.isEmpty)
     precondition(adj[2].opposites.isEmpty && adj[2].notes == "a note")
     print("Opposites OK")
+
+    let verbs = SheetImporter.library(from: [XLSXSheet(name: "T", hidden: false, rows: [
+        ["German", "English", "Type", "Plural / Forms", "Example", "Example English", "Similar", "Opposite", "Notes"],
+        ["beginnen", "to begin", "Verb", "", "", "", "anfangen = to begin; starten = to start", "enden = to end", "x"]])]).items
+    precondition(verbs[0].similarWords.map(\.german) == ["anfangen", "starten"] && verbs[0].similarWords.map(\.english) == ["to begin", "to start"])
+    precondition(verbs[0].opposites.map(\.german) == ["enden"] && verbs[0].notes == "x")
+    print("Similar words OK")
 }
 
 // Study sessions and progress sync, with two "devices" sharing a folder.

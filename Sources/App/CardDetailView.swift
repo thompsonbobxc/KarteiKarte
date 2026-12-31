@@ -86,6 +86,7 @@ struct CardDetailView: View {
                     if !item.example.isEmpty {
                         ExampleView(item: item)
                     }
+                    SimilarView(item: item)
                     OppositeView(item: item)
                     if !item.notes.isEmpty { Text(item.notes).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                 }
@@ -138,6 +139,31 @@ struct ExampleView: View {
     }
 }
 
+/// Other German verbs for the same thing (tap to hear them), with their English on the line below, in the same order.
+struct SimilarView: View {
+    let item: VocabItem
+    var body: some View {
+        let words = item.similarWords
+        if !words.isEmpty {
+            VStack(spacing: 4) {
+                Label("ÄHNLICH", systemImage: "equal.circle")
+                    .font(.caption2.bold()).tracking(1).foregroundStyle(.teal)
+                Button { Speaker.shared.speak(words.map(\.german).joined(separator: ", "), german: true) } label: {
+                    Text(words.map(\.german).joined(separator: " · ")).font(.title3.weight(.medium))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Reads the similar words aloud")
+                Text(words.map(\.english).filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 10).padding(.horizontal, 18)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.teal.opacity(0.1)))
+            .padding(.top, 4)
+        }
+    }
+}
+
 /// "Gegenteil" box with the word's opposites (tap one to hear it). Empty when the word has none.
 struct OppositeView: View {
     let item: VocabItem
@@ -181,6 +207,7 @@ struct EditCardView: View {
     @State private var forms = ""
     @State private var example = ""
     @State private var exampleEnglish = ""
+    @State private var similar = ""
     @State private var opposite = ""
     @State private var notes = ""
     @State private var saving = false
@@ -201,6 +228,7 @@ struct EditCardView: View {
                     field(type == .verb ? "Forms: er-form · Präteritum · Perfekt" : "Plural / forms", $forms)
                     field("Example sentence", $example)
                     field("Example in English", $exampleEnglish)
+                    field("Similar words (e.g. anfangen = to begin; starten = to start)", $similar)
                     field("Opposite (e.g. fleißig = hard-working)", $opposite)
                     field("Notes", $notes)
                 }
@@ -233,7 +261,7 @@ struct EditCardView: View {
         #endif
         .onAppear {
             german = item.german; meaning = item.meaning ?? ""; english = item.english; type = item.type
-            forms = item.forms; example = item.example; exampleEnglish = item.exampleEnglish ?? ""; opposite = item.opposite ?? ""; notes = item.notes
+            forms = item.forms; example = item.example; exampleEnglish = item.exampleEnglish ?? ""; similar = item.similar ?? ""; opposite = item.opposite ?? ""; notes = item.notes
         }
     }
 
@@ -250,6 +278,7 @@ struct EditCardView: View {
         new.german = german.trimmed; new.english = english.trimmed; new.type = type
         new.meaning = meaning.trimmed.isEmpty ? nil : meaning.trimmed
         new.forms = forms.trimmed; new.example = example.trimmed; new.notes = notes.trimmed
+        new.similar = similar.trimmed.isEmpty ? nil : similar.trimmed
         new.opposite = opposite.trimmed.isEmpty ? nil : opposite.trimmed
         new.exampleEnglish = exampleEnglish.trimmed.isEmpty ? nil : exampleEnglish.trimmed
         saving = true

@@ -125,7 +125,7 @@ verbs their forms, multi-word lookups become phrases. Nothing needs copying, and
 
 ### Opening and editing a card
 Click (or tap) any word in a deck's list to see both sides of its card and when each direction is next due.
-**⋯ → Edit…** changes the German, Bedeutung, English, type, forms, example, opposite or notes and saves only the changed cells
+**⋯ → Edit…** changes the German, Bedeutung, English, type, forms, example, similar words, opposite or notes and saves only the changed cells
 to the word's row in Google Sheets (WortBar's tab included). ⋯ also opens the sheet or resets the word's progress.
 
 ### Nomen-Verb-Verbindungen
@@ -133,9 +133,11 @@ The *Nomen-Verb-Verbindungen* tab has an extra **Bedeutung** column: German | Be
 with Type = `Nomen-Verb`. The card front is the expression (e.g. *in Kauf nehmen*); the back shows the German
 Bedeutung, the English and the example with its translation. Any tab can use a Bedeutung column the same way.
 
-### Example translations and opposites
+### Example translations, similar verbs and opposites
 Every tab has an **Example English** column for the example's translation and an **Opposite** column that fills the
 card's *Gegenteil* section: `fleißig = hard-working`, several separated by `;`. Leave them empty where they don't apply.
+Verbs also have a **Similar** column in the same format (`anfangen = to begin; starten = to start`): other German verbs
+for the same thing, shown under the example with their English below.
 
 ## Studying
 - Decks: all words, each level, each chapter, and Nouns / Verbs / Adjectives / Adverbs / Phrases.

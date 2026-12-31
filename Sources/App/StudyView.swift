@@ -247,6 +247,7 @@ struct StudyView: View {
             if !item.example.isEmpty {
                 ExampleView(item: item)
             }
+            SimilarView(item: item)
             OppositeView(item: item)
             if !item.notes.isEmpty {
                 Text(item.notes).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
