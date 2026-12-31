@@ -74,7 +74,7 @@ const macProgress = { cards: { 'reset|de2en': reviewed('2026-12-19T10:00:00Z', 9
 fs.writeFileSync(path.join(syncFolder, 'progress.json'), JSON.stringify(KK.progressToJSON(winProgress)));
 
 const input = {
-  english: F.englishVerbs, syncFolder, macProgress: JSON.stringify(KK.progressToJSON(macProgress)),
+  opposites: F.opposites, english: F.englishVerbs, syncFolder, macProgress: JSON.stringify(KK.progressToJSON(macProgress)),
   sheets: F.paritySheets, spreadsheetID: 'MAIN', extra: F.extra, wikitext: F.wikitext.concat(Object.values(rawPages)),
   library: haveLibrary ? libraryPath : null, wiktionary: wiktionaryPath,
   verbs: F.verbRows, progress: progressJSON,
@@ -120,6 +120,7 @@ verbs.forEach((item, i) => {
 let parsedPages = 0;
 input.wikitext.forEach((t, i) => { if (check('wiktionary parse ' + i, KK.parseWiktionary(t), swift.wiktionary[i])) parsedPages++; });
 
+F.opposites.forEach((c, i) => check(`opposites: ${JSON.stringify(c)}`, KK.parseOpposites(c), swift.opposites[i]));
 const NAMES = KK.TENSES.slice(0, 10).map((t) => t.name).concat('x');
 F.englishVerbs.forEach(([tr, de, slot], i) => {
   const v = KK.EnglishVerb.from(tr, de, slot === 'slot');

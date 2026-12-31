@@ -209,6 +209,16 @@ ok('xlsx not a zip', /isn't a spreadsheet/.test(bad));
   const i = ex([H, ['die Frage', 'question', 'Noun', 'die Fragen', 'Ich habe eine Frage.', 'I have a question.', 'note']]);
   ok('Example English column', i.english === 'question' && i.example === 'Ich habe eine Frage.' && i.exampleEnglish === 'I have a question.' && i.notes === 'note');
   ok('Example English before English', ex([['German', 'Example (English)', 'English', 'Example'], ['oft', 'E', 'often', 'D']]).english === 'often');
+  // Opposites (CoreTest "Opposites OK")
+  const adj = KK.libraryFrom([{ name: 'T', hidden: false, rows: [['German', 'English', 'Type', 'Example', 'Example English', 'Opposite', 'Notes'],
+    ['alt', 'old', 'Adjective', '', '', 'neu = new; jung = young', ''], ['faul', 'lazy', 'Adjective', '', '', 'fleißig', ''], ['blau', 'blue', 'Adjective', '', '', '', 'a note']] },
+  { name: 'U', hidden: false, rows: [['German', 'English', 'Das Gegenteil'], ['alt', 'old', 'x = y'], ['blau', 'blue', 'rot = red']] }]).items;
+  ok('opposites', eq(KK.parseOpposites(adj[0].opposite), [{ german: 'neu', english: 'new' }, { german: 'jung', english: 'young' }]));
+  ok('opposite without English', eq(KK.parseOpposites(adj[1].opposite), [{ german: 'fleißig', english: '' }]));
+  ok('no opposite; first non-empty kept when merging', adj[2].notes === 'a note' && adj[2].opposite === 'rot = red' && eq(KK.parseOpposites(null), []));
+  const kept = KK.libraryToJSON({ items: [adj[0], i], chapters: [] });
+  ok('opposite saved', KK.libraryFromJSON(kept).items[0].opposite === 'neu = new; jung = young' && !('opposite' in kept.items[1]));
+
   const saved = KK.libraryToJSON({ items: [i], chapters: [] });
   ok('exampleEnglish saved', saved.items[0].exampleEnglish === 'I have a question.' && KK.libraryFromJSON(saved).items[0].exampleEnglish === 'I have a question.'
     && !('exampleEnglish' in KK.libraryToJSON({ items: [Object.assign({}, i, { exampleEnglish: null })], chapters: [] }).items[0]));
@@ -362,9 +372,9 @@ async function studyAndSyncChecks() {
   // Edit write-back: only changed cells, new column header when needed, progress moves with a renamed word.
   const frage = store.item('die frage');
   store.answer(KK.cardID('die frage', 'de2en'), 3);
-  const newID = await store.update(frage, Object.assign({}, frage, { german: 'die  Frage!', english: 'question', meaning: 'was man fragt', example: 'Ich habe eine Frage.', exampleEnglish: 'I have a question.' }));
+  const newID = await store.update(frage, Object.assign({}, frage, { german: 'die  Frage!', english: 'question', meaning: 'was man fragt', example: 'Ich habe eine Frage.', exampleEnglish: 'I have a question.', opposite: 'die Antwort = answer' }));
   const cells = io.writes[0].data.map((d) => [d.range, d.values[0][0]]);
-  ok('write-back cells', eq(cells, [["'A1 Chapter 1'!A3", 'die  Frage!'], ["'A1 Chapter 1'!G1", 'Example English'], ["'A1 Chapter 1'!G3", 'I have a question.'], ["'A1 Chapter 1'!H1", 'Bedeutung'], ["'A1 Chapter 1'!H3", 'was man fragt']]), cells);
+  ok('write-back cells', eq(cells, [["'A1 Chapter 1'!A3", 'die  Frage!'], ["'A1 Chapter 1'!G1", 'Example English'], ["'A1 Chapter 1'!G3", 'I have a question.'], ["'A1 Chapter 1'!H1", 'Opposite'], ["'A1 Chapter 1'!H3", 'die Antwort = answer'], ["'A1 Chapter 1'!I1", 'Bedeutung'], ["'A1 Chapter 1'!I3", 'was man fragt']]), cells);
   ok('write RAW', io.writes[0].valueInputOption === 'RAW');
   ok('progress migrates', newID === 'die frage!' && store.progress.cards['die frage!|de2en'] && !store.progress.cards['die frage|de2en']);
   ok('item replaced', store.item('die frage!').meaning === 'was man fragt' && !store.item('die frage'));

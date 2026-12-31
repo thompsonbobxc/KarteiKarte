@@ -370,11 +370,18 @@ function studyCard(s, item, id) {
 /** The example sentence (click to hear it) with its English translation underneath. */
 const exampleView = (item) => (item.example ? `<div class="example" data-speak="${esc(item.example)}" title="Click to hear it">${esc(item.example)}</div>`
   + (item.exampleEnglish ? `<div class="example-en">${esc(item.exampleEnglish)}</div>` : '') : '');
+/** "Gegenteil" box with the word's opposites (click one to hear it); nothing when the word has none. */
+function oppositeView(item) {
+  const list = KK.parseOpposites(item.opposite);
+  return list.length ? `<div class="opposite"><div class="opposite-title">⇄ GEGENTEIL</div>${list.map((o) => `<div class="opposite-word" data-speak="${esc(o.german)}" title="Click to hear it">${esc(o.german)}`
+    + (o.english ? `<div class="opposite-en">${esc(o.english)}</div>` : '') + '</div>').join('')}</div>` : '';
+}
 const germanText = (item) => `<div class="big ${genderClass(item)}">${esc(item.german)} ${speakBtn(item.german)}</div>`;
 const meaningText = (item) => (item.meaning ? `<div class="meaning">= ${esc(item.meaning)} ${speakBtn(item.meaning)}</div>` : '');
 function details(item) {
   return (item.forms ? `<div class="forms">${esc(item.forms)}</div>` : '')
     + exampleView(item)
+    + oppositeView(item)
     + (item.notes ? `<div class="notes">${esc(item.notes)}</div>` : '')
     + `<div class="chapters">${esc(item.chapters.join(' · '))}</div>`;
 }
@@ -470,6 +477,7 @@ function renderDetail(o, top) {
       <div style="font-size:21px">${esc(item.english)}</div>
       ${item.forms ? `<div class="muted">${esc(item.forms)}</div>` : ''}
       ${exampleView(item)}
+      ${oppositeView(item)}
       ${item.notes ? `<div class="small muted">${esc(item.notes)}</div>` : ''}</div>
     ${status}<div class="tiny faint" style="padding:4px">${esc(item.chapters.join(' · '))}</div>
     ${top ? renderMenu('overlay') : ''}`;
@@ -478,7 +486,7 @@ function renderDetail(o, top) {
 
 function openEdit(item, detail) {
   openOverlay({ type: 'edit', item, detail, saving: false, error: null,
-    f: { german: item.german, meaning: item.meaning || '', english: item.english, type: item.type, forms: item.forms, example: item.example, exampleEnglish: item.exampleEnglish || '', notes: item.notes } });
+    f: { german: item.german, meaning: item.meaning || '', english: item.english, type: item.type, forms: item.forms, example: item.example, exampleEnglish: item.exampleEnglish || '', opposite: item.opposite || '', notes: item.notes } });
 }
 function renderEdit(o) {
   const f = o.f;
@@ -488,7 +496,7 @@ function renderEdit(o) {
   const body = `<div class="form-section"><h3>Front</h3><div class="form-box">${field('german', 'German')}
       <div class="form-row"><span class="lbl">Type</span><select class="text" id="ed-type">${KK.WORD_TYPES.map((t) => `<option ${t.raw === f.type ? 'selected' : ''}>${t.raw}</option>`).join('')}</select></div></div></div>
     <div class="form-section"><h3>Back</h3><div class="form-box">${field('meaning', 'Bedeutung (German meaning, optional)')}${field('english', 'English')}
-      ${field('forms', f.type === KK.TYPE.verb ? 'Forms: er-form · Präteritum · Perfekt' : 'Plural / forms')}${field('example', 'Example sentence')}${field('exampleEnglish', 'Example in English')}${field('notes', 'Notes')}</div></div>
+      ${field('forms', f.type === KK.TYPE.verb ? 'Forms: er-form · Präteritum · Perfekt' : 'Plural / forms')}${field('example', 'Example sentence')}${field('exampleEnglish', 'Example in English')}${field('opposite', 'Opposite (e.g. fleißig = hard-working)')}${field('notes', 'Notes')}</div></div>
     ${o.item.source ? `<div class="form-foot">Saved to the \u201C${esc(o.item.source.tab)}\u201D tab of your Google Sheet.</div>` : ''}
     ${auth.signedIn && !auth.canEdit ? '<div class="form-foot warn">Your Google sign-in only allows reading. Sign in again in Settings and allow editing.</div>' : ''}
     ${o.error ? `<div class="form-foot error">${esc(o.error)}</div>` : ''}`;
@@ -498,7 +506,7 @@ function renderEdit(o) {
 async function saveEdit(o) {
   const f = o.f, t = (x) => x.trim();
   const neu = Object.assign({}, o.item, { german: t(f.german), english: t(f.english), type: f.type, meaning: t(f.meaning) || null,
-    forms: t(f.forms), example: t(f.example), exampleEnglish: t(f.exampleEnglish) || null, notes: t(f.notes) });
+    forms: t(f.forms), example: t(f.example), exampleEnglish: t(f.exampleEnglish) || null, opposite: t(f.opposite) || null, notes: t(f.notes) });
   o.saving = true; o.error = null; render();
   try {
     const newID = await store.update(o.item, neu);
@@ -874,6 +882,13 @@ api.on('snapshot:run', async (view) => {
     player.answerShown = true; player.speakingGerman = player.mode !== 'deEn';
     player.lastRated = `${player.items[0].german}: marked as known`;
   } else if (view === 'listenOptions' && deck) { startListen(deck); openOverlay({ type: 'listenOptions' }); }
+  else if (view.startsWith('opposite')) {   // a word with opposites: card details, answer side, edit form
+    const it = store.library.items.find((i) => i.opposite && i.opposite.includes(';')) || store.library.items.find((i) => i.opposite);
+    if (it && view === 'oppositeStudy') {
+      startStudy({ kind: 'all', title: 'All words' });
+      const o = topOverlay(); o.current = KK.cardID(it.id, 'de2en'); o.revealed = true;
+    } else if (it) { openOverlay({ type: 'detail', itemID: it.id }); if (view === 'oppositeEdit') openEdit(it, topOverlay()); }
+  }
   else if (view === 'edit' && verb) { openOverlay({ type: 'detail', itemID: verb.id }); openEdit(verb, topOverlay()); }
   render();
   const scrollTo = document.querySelector('#syncProgress'); if (scrollTo) scrollTo.scrollIntoView({ block: 'center' });

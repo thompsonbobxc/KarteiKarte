@@ -21,9 +21,9 @@ bottom of the sidebar (and Settings → About has *Check for updates*). Needs ma
 
 ## KarteiKarte for Windows
 The same app for Windows 10 and 11: decks from your Google Sheet (chapters with their word-type decks, levels, word
-types and WortBar's looked-up words), FSRS reviews, verb tense tables and the tense drill, card details with ⋯ → Edit
-that saves back to the sheet, Listen mode, and the same settings. Review progress can be shared with the Mac and
-iPhone through an iCloud Drive folder.
+types and WortBar's looked-up words), FSRS reviews, verb tense tables and the tense drill, example translations and
+opposites (*Gegenteil*) on the cards, card details with ⋯ → Edit that saves back to the sheet, Listen mode, and the
+same settings. Review progress can be shared with the Mac and iPhone through an iCloud Drive folder.
 
 ### Installing
 1. Open **[github.com/thompsonbobxc/KarteiKarte/releases](https://github.com/thompsonbobxc/KarteiKarte/releases)** and

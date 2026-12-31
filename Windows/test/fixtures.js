@@ -44,14 +44,18 @@ const wortbar = { name: 'Words I had to look up', hidden: false, rows: [
 ]};
 
 const translated = { name: 'B1 Chapter 32', hidden: false, rows: [
-  ['German', 'English', 'Type', 'Plural / Forms', 'Example', 'Example English', 'Notes'],
-  ['die Frage', 'question', 'Noun', 'die Fragen', 'Ich habe eine Frage.', 'I have a question.', ''],
-  ['sprechen', 'to speak', 'Verb', '', 'Ein anderer Satz.', 'Another sentence.', ''],
-  ['oft', 'often', 'Adverb', '', 'Ich lese oft.', 'I often read.', ''],
-  ['selten', 'rarely', 'Adverb', '', 'Selten.', '', ''],
+  ['German', 'English', 'Type', 'Plural / Forms', 'Example', 'Example English', 'Opposite', 'Notes'],
+  ['die Frage', 'question', 'Noun', 'die Fragen', 'Ich habe eine Frage.', 'I have a question.', 'die Antwort = answer', ''],
+  ['sprechen', 'to speak', 'Verb', '', 'Ein anderer Satz.', 'Another sentence.', '', ''],
+  ['oft', 'often', 'Adverb', '', 'Ich lese oft.', 'I often read.', 'selten = rarely; nie = never', ''],
+  ['selten', 'rarely', 'Adverb', '', 'Selten.', '', '', ''],
 ]};
+const translated2 = { name: 'B1 Chapter 33', hidden: false, rows: [
+  ['German', 'English', 'Gegenteil'], ['oft', 'often', 'x = y'], ['selten', 'rarely', ' oft '], ['sprechen', 'to speak', 'schweigen'],
+]};
+const opposites = ['', ';', ' ; ', 'neu = new; jung = young', 'fleißig', 'a=b=c', '=b', '==a==b', ' = b', 'a=', 'a =  ', ';;a;;b;', 'a\n = b', '\u00a0a\u00a0=\tb', 'a = b ;'];
 const sheets = [start, hidden, hidden2, chapter1, chapter2, nvv, template, notVocab];
-const paritySheets = sheets.concat(translated);
+const paritySheets = sheets.concat(translated, translated2);
 const extra = [{ sheet: wortbar, spreadsheetID: 'WORTBAR' }];
 
 const verbRows = [
@@ -142,4 +146,4 @@ const englishVerbs = [
   + 'admit cancel commit compel control counsel enrol equip format fulfil label level model occur omit patrol permit prefer program rebel refer regret signal submit transfer unplug')
   .split(' ').map((v) => ['to ' + v, 'x', '']));
 
-module.exports = { englishVerbs, paritySheets, sheets, extra, verbRows, wikitext, wortbar, chapter1 };
+module.exports = { opposites, englishVerbs, paritySheets, sheets, extra, verbRows, wikitext, wortbar, chapter1 };
